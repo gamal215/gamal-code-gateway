@@ -224,7 +224,12 @@ function convertWorkersAiStream(stream, model, id, created) {
             } catch (e) {
               continue;
             }
-            const piece = obj.response != null ? obj.response : obj.content != null ? obj.content : "";
+            const choice = obj.choices && obj.choices[0];
+            let piece = "";
+            if (obj.response != null) piece = obj.response;
+            else if (obj.content != null) piece = obj.content;
+            else if (choice && choice.delta && typeof choice.delta.content === "string") piece = choice.delta.content;
+            else if (choice && typeof choice.text === "string") piece = choice.text;
             if (typeof piece === "string" && piece.length) {
               controller.enqueue(encoder.encode(chunk({ content: piece })));
             }
@@ -289,7 +294,15 @@ async function workersAiChat(body, env, requestedModel) {
     });
   }
 
-  const text = typeof result === "string" ? result : result && result.response != null ? String(result.response) : "";
+  let text = "";
+  if (typeof result === "string") text = result;
+  else if (result && result.response != null) text = String(result.response);
+  else if (result && result.choices && result.choices[0] && result.choices[0].message) {
+    const m = result.choices[0].message;
+    text = typeof m.content === "string" ? m.content : "";
+    if (!text && typeof m.reasoning === "string") text = m.reasoning;
+    if (Array.isArray(m.tool_calls)) result.tool_calls = m.tool_calls;
+  } else if (result && typeof result.text === "string") text = result.text;
   const message = { role: "assistant", content: text };
   if (result && Array.isArray(result.tool_calls) && result.tool_calls.length) {
     message.tool_calls = result.tool_calls;

@@ -9,7 +9,7 @@
 ## إيه اللي بتعمله
 
 ```
-محرر الكود  →  https://<worker>.workers.dev/v1  →  البوابة  →  المزوّد المجاني
+محرر الكود  →  https://gamal-code-gateway.becky-assistant.workers.dev/v1  →  البوابة  →  المزوّد المجاني
 ```
 
 - `GET /v1/models` — قائمة الموديلات المتاحة.
@@ -39,7 +39,7 @@
 1. Workers & Pages ← Create ← Worker، وسمّيه `gamal-code-gateway`.
 2. Deploy، وبعدها Edit code، وامسح الكود الافتراضي والصق محتوى `src/index.js`.
 3. Settings ← Bindings ← Add ← **Workers AI**، واسم المتغير `AI`.
-4. Deploy تاني. خلاص، العنوان بقى `https://gamal-code-gateway.<حسابك>.workers.dev`.
+4. Deploy تاني. خلاص، العنوان بقى `https://gamal-code-gateway.becky-assistant.workers.dev`.
 
 ### 2) من الطرفية
 
@@ -76,7 +76,7 @@ npx wrangler deploy
 القيم اللي بتتحط في أي محرر أو أداة بتدعم OpenAI:
 
 ```
-Base URL : https://<worker>.workers.dev/v1
+Base URL : https://gamal-code-gateway.becky-assistant.workers.dev/v1
 API Key  : أي كلمة (أو قيمة GATEWAY_TOKEN لو مفعّلة)
 Model    : auto   (أو gemini-3.8-flash، أو @cf/openai/gpt-oss-120b)
 ```
@@ -84,7 +84,7 @@ Model    : auto   (أو gemini-3.8-flash، أو @cf/openai/gpt-oss-120b)
 ### OpenCode
 
 ```bash
-export OPENAI_BASE_URL="https://<worker>.workers.dev/v1"
+export OPENAI_BASE_URL="https://gamal-code-gateway.becky-assistant.workers.dev/v1"
 export OPENAI_API_KEY="any"
 opencode --model openai/auto
 ```
@@ -96,7 +96,7 @@ opencode --model openai/auto
 ### تجربة سريعة من الطرفية
 
 ```bash
-curl https://<worker>.workers.dev/v1/chat/completions \
+curl https://gamal-code-gateway.becky-assistant.workers.dev/v1/chat/completions \
   -H "content-type: application/json" \
   -d '{"model":"auto","messages":[{"role":"user","content":"اكتب دالة بايثون للعوامل الأولية"}]}'
 ```
