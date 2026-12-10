@@ -175,6 +175,9 @@ async function main() {
   // gateway token field so switching to GATEWAY_TOKEN is a one-field change later
   check("page has a gateway token field", html.includes('id="key"') && html.includes("gw-key"));
 
+  // quick prompt chips above the composer
+  check("page has quick prompts", html.includes('class="chip"') && html.includes("data-fill"));
+
   // the Arabic setup guide
   res = await worker.fetch(new Request("https://gw.example.workers.dev/guide"), env);
   const guideHtml = await res.text();

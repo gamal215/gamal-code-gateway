@@ -17,7 +17,7 @@
  *   openrouter  env.OPENROUTER_API_KEY          OpenRouter free models
  */
 
-const VERSION = "2.4.0";
+const VERSION = "2.5.0";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -841,12 +841,15 @@ button.primary{background:var(--acc);color:#0b0f14;border:0;border-radius:10px;p
 button.primary:disabled{opacity:.45;cursor:default}
 button.ghost{background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:10px;padding:11px 14px;cursor:pointer;font-family:inherit}
 .hint{color:var(--dim);font-size:12.5px;margin-top:10px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{background:#1a2330;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:12.5px;cursor:pointer;font-family:inherit}
+.chip:hover{color:var(--fg);border-color:var(--acc)}
 .toplink{margin:14px 0 0;font-size:13.5px}
 .toplink a{color:var(--acc);text-decoration:none;border-bottom:1px solid rgba(240,180,41,.35);padding-bottom:1px}
 .toplink a:hover{border-bottom-color:var(--acc)}
 p code,.hint code,li code{unicode-bidi:isolate;direction:ltr;white-space:nowrap;display:inline-block;max-width:100%}
 footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
-@media(max-width:520px){h1{font-size:22px}main{padding:20px 13px 60px}}
+@media(max-width:520px){h1{font-size:22px}main{padding:20px 13px 60px}#log{max-height:60vh}.chip{font-size:12px;padding:5px 10px}}
 </style></head><body><main>
 <header>
 <h1>بوابة <span>الكود</span></h1>
@@ -868,6 +871,11 @@ footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
 <button class="primary" id="send">ابعت</button>
 <button class="ghost" id="stop" hidden>وقف</button>
 <button class="ghost" id="clear">مسح</button>
+</div>
+<div class="chips">
+<button class="chip" data-fill="اشرح الكود ده خطوة خطوة: ">اشرح كود</button>
+<button class="chip" data-fill="فيه إيه غلط في الكود ده؟ ">صلّح خطأ</button>
+<button class="chip" data-fill="اكتب دالة بايثون ">اكتب دالة</button>
 </div>
 <div class="keyrow">
 <label for="key">مفتاح البوابة</label>
@@ -1030,16 +1038,21 @@ function mdBlocks(text, target) {
       i++;
       continue;
     }
-    if (/^([-*+]|\\d+[.)])\\s+/.test(t)) {
-      const ul = document.createElement("ul");
-      ul.className = "mdl";
-      while (i < lines.length && /^([-*+]|\\d+[.)])\\s+/.test(lines[i].trim())) {
+    const numbered = /^\\d+[.)]\\s+/.test(t);
+    const bullet = /^[-*+]\\s+/.test(t);
+    if (numbered || bullet) {
+      const list = document.createElement(numbered ? "ol" : "ul");
+      list.className = "mdl";
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        const isItem = numbered ? /^\\d+[.)]\\s+/.test(cur) : /^[-*+]\\s+/.test(cur);
+        if (!isItem) break;
         const li = document.createElement("li");
-        li.innerHTML = mdInline(lines[i].trim().replace(/^([-*+]|\\d+[.)])\\s+/, ""));
-        ul.appendChild(li);
+        li.innerHTML = mdInline(cur.replace(numbered ? /^\\d+[.)]\\s+/ : /^[-*+]\\s+/, ""));
+        list.appendChild(li);
         i++;
       }
-      target.appendChild(ul);
+      target.appendChild(list);
       continue;
     }
     if (/^>\\s?/.test(t)) {
@@ -1202,6 +1215,15 @@ q.addEventListener("keydown", (e) => {
     e.preventDefault();
     ask();
   }
+});
+document.querySelectorAll(".chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    q.value = chip.dataset.fill;
+    q.focus();
+    try {
+      q.setSelectionRange(q.value.length, q.value.length);
+    } catch (e) {}
+  });
 });
 restoreChat();
 </script></body></html>`;
