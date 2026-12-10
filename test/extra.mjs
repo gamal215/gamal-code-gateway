@@ -172,6 +172,9 @@ async function main() {
   // the chat keeps its conversation in the browser
   check("chat persists in localStorage", html.includes("gw-chat-v1") && html.includes("restoreChat") && html.includes("saveChat"));
 
+  // gateway token field so switching to GATEWAY_TOKEN is a one-field change later
+  check("page has a gateway token field", html.includes('id="key"') && html.includes("gw-key"));
+
   // the Arabic setup guide
   res = await worker.fetch(new Request("https://gw.example.workers.dev/guide"), env);
   const guideHtml = await res.text();

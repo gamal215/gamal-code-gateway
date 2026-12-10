@@ -17,7 +17,7 @@
  *   openrouter  env.OPENROUTER_API_KEY          OpenRouter free models
  */
 
-const VERSION = "2.3.0";
+const VERSION = "2.4.0";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -831,7 +831,10 @@ pre code{background:none;border:0;padding:0;white-space:pre}
 #log blockquote{border-inline-start:3px solid var(--line);margin:8px 0;padding-inline-start:10px;color:var(--dim);white-space:pre-wrap}
 #log .body code{background:#0a0e13;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12.5px;direction:ltr;display:inline-block}
 .composer{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
-select,textarea,input[type=text]{background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--fg);padding:11px;font:inherit}
+select,textarea,input[type=text],input[type=password]{background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--fg);padding:11px;font:inherit}
+.keyrow{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12.5px;color:var(--dim);flex-wrap:wrap}
+.keyrow label{flex:0 0 auto}
+.keyrow input{flex:1 1 220px;padding:8px 10px;font-size:13px;min-width:160px}
 select{min-width:170px}
 textarea{flex:1 1 320px;resize:vertical;min-height:52px;max-height:180px}
 button.primary{background:var(--acc);color:#0b0f14;border:0;border-radius:10px;padding:11px 20px;font-weight:700;cursor:pointer;font-family:inherit}
@@ -866,7 +869,11 @@ footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
 <button class="ghost" id="stop" hidden>وقف</button>
 <button class="ghost" id="clear">مسح</button>
 </div>
-<div class="hint" id="hint">بيستخدم الموديل اللي في القائمة. لو الطلب طويل، الرد ممكن ياخد ثواني.</div>
+<div class="keyrow">
+<label for="key">مفتاح البوابة</label>
+<input id="key" type="password" autocomplete="off" placeholder="سيبه فاضي لو البوابة مفتوحة" aria-label="مفتاح البوابة">
+</div>
+<div class="hint" id="hint">بيستخدم الموديل اللي في القائمة. لو الطلب طويل، الرد ممكن ياخد ثواني. المحادثة بتتحفظ في المتصفح ده بس.</div>
 </div>
 
 <div class="card">
@@ -901,6 +908,16 @@ const send = document.getElementById("send");
 const stopBtn = document.getElementById("stop");
 const modelSel = document.getElementById("model");
 const chatLog = [];
+const keyInput = document.getElementById("key");
+try {
+  keyInput.value = localStorage.getItem("gw-key") || "";
+} catch (e) {}
+keyInput.addEventListener("input", () => {
+  try {
+    if (keyInput.value.trim()) localStorage.setItem("gw-key", keyInput.value.trim());
+    else localStorage.removeItem("gw-key");
+  } catch (e) {}
+});
 let controller = null;
 
 document.querySelectorAll(".tab").forEach((btn) => {
