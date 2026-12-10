@@ -6,7 +6,7 @@
 https://gamal-code-gateway.becky-assistant.workers.dev
 ```
 
-افتح الرابط من أي متصفح: هتلاقي صفحة عربية فيها حالة المزوّدين وشات تجريبي. جرّب تسأل فيه حاجة، لو ردّ يبقى كل حاجة تمام.
+افتح الرابط من أي متصفح: هتلاقي صفحة عربية فيها شات تجريبي شغّال، وتبويبات فيها أوامر جاهزة للنسخ لكل محرر، وحالة المزوّدين. اسأل الشات أي حاجة، لو ردّ يبقى كل حاجة تمام.
 
 ---
 
@@ -19,6 +19,14 @@ https://gamal-code-gateway.becky-assistant.workers.dev
 | Model | `auto` |
 
 `auto` معناها: البوابة تختار أحسن موديل متاح عندك لوحدها. أي اسم موديل تاني (زي `gpt-4o`) هيشتغل برضه ويتحوّل تلقائي.
+
+## 1.5) Claude Code
+
+```bash
+export ANTHROPIC_BASE_URL="https://gamal-code-gateway.becky-assistant.workers.dev"
+export ANTHROPIC_AUTH_TOKEN="gamal"
+claude
+```
 
 ## 2) من الموبايل من غير أي تثبيت: GitHub Codespaces
 

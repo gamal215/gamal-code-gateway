@@ -3,19 +3,21 @@
  * © جمال أيمن — MIT
  *
  * Routes
- *   GET  /                     Arabic status page + built-in chat
- *   GET  /v1/models            model list
- *   POST /v1/chat/completions  chat (stream or json)
- *   GET  /health               tiny health check
+ *   GET  /                      Arabic status page, chat, and copy-paste setups
+ *   GET  /v1/models             model list
+ *   POST /v1/chat/completions   chat (stream or json, tool calling)
+ *   POST /v1/messages           Anthropic-compatible shim (Claude-style clients)
+ *   POST /v1/embeddings         embeddings (Workers AI)
+ *   GET  /health                tiny health check
  *
- * Providers (each one is optional, enabled by what the Worker has configured)
+ * Providers (each optional, enabled by what the Worker has configured)
  *   workersai   env.AI binding                  no API key, Cloudflare free allocation
  *   gemini      env.GEMINI_API_KEY              Google AI Studio free tier
  *   groq        env.GROQ_API_KEY                Groq free tier
  *   openrouter  env.OPENROUTER_API_KEY          OpenRouter free models
  */
 
-const VERSION = "1.1.0";
+const VERSION = "2.0.0";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -31,14 +33,10 @@ const WORKERS_AI_MODELS = [
   "@cf/google/gemma-4-26b-a4b-it",
 ];
 
-const GEMINI_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
-  "gemini-3.5-flash-lite",
-  "gemini-2.5-flash",
-];
-
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
 const GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"];
+
+const EMBEDDING_MODEL = "@cf/baai/bge-m3";
 
 const DEFAULTS = {
   gemini: "gemini-3.8-flash",
@@ -54,6 +52,16 @@ const ENDPOINTS = {
 };
 
 const CHAIN = ["gemini", "workersai", "groq", "openrouter"];
+
+const PROVIDER_INFO = {
+  workersai: {
+    name: "Cloudflare Workers AI",
+    note: "مجاني من غير أي مفتاح (10,000 Neurons في اليوم)",
+  },
+  gemini: { name: "Google Gemini", note: "مفتاح من Google AI Studio — طبقة مجانية" },
+  groq: { name: "Groq", note: "مفتاح من console.groq.com — طبقة مجانية" },
+  openrouter: { name: "OpenRouter", note: "مفتاح من openrouter.ai — موديلات مجانية" },
+};
 
 function available(env) {
   const list = [];
@@ -88,8 +96,8 @@ function sseHeaders() {
   });
 }
 
-function newId() {
-  return "chatcmpl-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+function newId(prefix) {
+  return (prefix || "chatcmpl-") + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 }
 
 /* ------------------------------------------------------------------ auth */
@@ -97,11 +105,7 @@ function newId() {
 function tokenFrom(req) {
   const auth = req.headers.get("authorization") || "";
   const bearer = auth.replace(/^Bearer\s+/i, "").trim();
-  return (
-    bearer ||
-    (req.headers.get("x-api-key") || "").trim() ||
-    (req.headers.get("api-key") || "").trim()
-  );
+  return bearer || (req.headers.get("x-api-key") || "").trim() || (req.headers.get("api-key") || "").trim();
 }
 
 function same(a, b) {
@@ -112,7 +116,7 @@ function same(a, b) {
 }
 
 function authorized(req, env) {
-  if (!env.GATEWAY_TOKEN) return true; // open: the status page says so in Arabic
+  if (!env.GATEWAY_TOKEN) return true; // open: the page says so in Arabic
   return same(tokenFrom(req), env.GATEWAY_TOKEN);
 }
 
@@ -122,7 +126,6 @@ function resolveModel(requested, env) {
   const raw = String(requested || "").trim();
   const have = available(env);
   const fallback = env.DEFAULT_MODEL ? String(env.DEFAULT_MODEL).trim() : "";
-
   const pick = (provider, model) => (have.indexOf(provider) >= 0 ? { provider, model } : null);
 
   let m;
@@ -139,8 +142,6 @@ function resolveModel(requested, env) {
     if (explicit) return explicit;
   }
 
-  // Unknown name (gpt-4o, claude-…, anything an editor sends by default):
-  // use the first provider that is configured.
   for (const provider of CHAIN) {
     if (have.indexOf(provider) >= 0) return { provider, model: DEFAULTS[provider], fallbackChain: true };
   }
@@ -184,11 +185,27 @@ function normalizeMessages(messages) {
 
 /* ----------------------------------------------------------- Workers AI */
 
+function normalizeToolCalls(calls) {
+  if (!Array.isArray(calls)) return null;
+  const out = calls.map((call, i) => {
+    const fn = call.function || call;
+    let args = fn.arguments;
+    if (args && typeof args === "object") args = JSON.stringify(args);
+    if (typeof args !== "string") args = "{}";
+    return {
+      id: call.id || "call_" + Math.random().toString(36).slice(2, 10) + i,
+      type: "function",
+      function: { name: fn.name || "", arguments: args },
+    };
+  });
+  return out.length ? out : null;
+}
+
 function convertWorkersAiStream(stream, model, id, created) {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   let buffer = "";
-  let sentRole = false;
+  let toolIndex = -1;
 
   const chunk = (delta, finish) =>
     "data: " +
@@ -205,7 +222,6 @@ function convertWorkersAiStream(stream, model, id, created) {
     async start(controller) {
       const reader = stream.getReader();
       controller.enqueue(encoder.encode(chunk({ role: "assistant", content: "" })));
-      sentRole = true;
       try {
         for (;;) {
           const { done, value } = await reader.read();
@@ -225,6 +241,26 @@ function convertWorkersAiStream(stream, model, id, created) {
               continue;
             }
             const choice = obj.choices && obj.choices[0];
+            const calls = normalizeToolCalls(obj.tool_calls || (choice && choice.delta && choice.delta.tool_calls));
+            if (calls) {
+              for (const call of calls) {
+                toolIndex += 1;
+                controller.enqueue(
+                  encoder.encode(
+                    chunk({
+                      tool_calls: [
+                        {
+                          index: toolIndex,
+                          id: call.id,
+                          type: "function",
+                          function: { name: call.function.name, arguments: call.function.arguments },
+                        },
+                      ],
+                    })
+                  )
+                );
+              }
+            }
             let piece = "";
             if (obj.response != null) piece = obj.response;
             else if (obj.content != null) piece = obj.content;
@@ -235,11 +271,13 @@ function convertWorkersAiStream(stream, model, id, created) {
             }
           }
         }
-        controller.enqueue(encoder.encode(chunk({}, "stop")));
+        controller.enqueue(encoder.encode(chunk({}, toolIndex >= 0 ? "tool_calls" : "stop")));
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
       } catch (err) {
         controller.enqueue(
-          encoder.encode("data: " + JSON.stringify({ error: { message: String(err && err.message ? err.message : err) } }) + "\n\n")
+          encoder.encode(
+            "data: " + JSON.stringify({ error: { message: String(err && err.message ? err.message : err) } }) + "\n\n"
+          )
         );
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
       } finally {
@@ -270,22 +308,18 @@ async function workersAiChat(body, env, requestedModel) {
   if (body.tools) input.tools = body.tools;
 
   let result;
-  try {
-    result = await env.AI.run(model, input);
-  } catch (err) {
-    const message = String((err && err.message) || err);
-    // Some Workers AI models reject tool definitions; retry once without them.
-    if (input.tools) {
-      const retry = Object.assign({}, input);
-      delete retry.tools;
-      try {
-        result = await env.AI.run(model, retry);
-      } catch (err2) {
-        return fail(502, "upstream_error", "Cloudflare Workers AI: " + String((err2 && err2.message) || err2));
-      }
-    } else {
-      return fail(502, "upstream_error", "Cloudflare Workers AI: " + message);
+  let lastError = null;
+  for (const attempt of [input, input.tools ? Object.assign({}, input, { tools: undefined }) : null]) {
+    if (!attempt) break;
+    try {
+      result = await env.AI.run(model, attempt);
+      break;
+    } catch (err) {
+      lastError = err;
     }
+  }
+  if (result == null) {
+    return fail(502, "upstream_error", "Cloudflare Workers AI: " + String((lastError && lastError.message) || lastError));
   }
 
   if (stream && result instanceof ReadableStream) {
@@ -295,26 +329,27 @@ async function workersAiChat(body, env, requestedModel) {
   }
 
   let text = "";
+  let toolCalls = null;
   if (typeof result === "string") text = result;
   else if (result && result.response != null) text = String(result.response);
   else if (result && result.choices && result.choices[0] && result.choices[0].message) {
     const m = result.choices[0].message;
     text = typeof m.content === "string" ? m.content : "";
+    toolCalls = normalizeToolCalls(m.tool_calls);
     if (!text && typeof m.reasoning === "string") text = m.reasoning;
-    if (Array.isArray(m.tool_calls)) result.tool_calls = m.tool_calls;
   } else if (result && typeof result.text === "string") text = result.text;
-  const message = { role: "assistant", content: text };
-  if (result && Array.isArray(result.tool_calls) && result.tool_calls.length) {
-    message.tool_calls = result.tool_calls;
-    message.content = text || null;
-  }
+
+  toolCalls = toolCalls || normalizeToolCalls(result && result.tool_calls);
+
+  const message = { role: "assistant", content: toolCalls ? text || null : text };
+  if (toolCalls) message.tool_calls = toolCalls;
 
   const payload = {
     id,
     object: "chat.completion",
     created,
     model: requestedModel || model,
-    choices: [{ index: 0, message, finish_reason: message.tool_calls ? "tool_calls" : "stop" }],
+    choices: [{ index: 0, message, finish_reason: toolCalls ? "tool_calls" : "stop" }],
   };
   if (result && result.usage) payload.usage = result.usage;
   return json(payload);
@@ -322,18 +357,14 @@ async function workersAiChat(body, env, requestedModel) {
 
 /* ------------------------------------------------------- upstream proxy */
 
-async function callUpstream(provider, body, env, requestedModel) {
+async function callUpstream(provider, body, env) {
   const key =
     provider === "gemini" ? env.GEMINI_API_KEY : provider === "groq" ? env.GROQ_API_KEY : env.OPENROUTER_API_KEY;
 
-  const payload = Object.assign({}, body, { model: body.model });
   const init = {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: "Bearer " + key,
-    },
-    body: JSON.stringify(payload),
+    headers: { "content-type": "application/json", authorization: "Bearer " + key },
+    body: JSON.stringify(body),
   };
   if (provider === "openrouter") {
     init.headers["http-referer"] = "https://github.com/gamal215/gamal-code-gateway";
@@ -343,7 +374,7 @@ async function callUpstream(provider, body, env, requestedModel) {
 }
 
 async function proxiedChat(provider, body, env, requestedModel) {
-  const res = await callUpstream(provider, body, env, requestedModel);
+  const res = await callUpstream(provider, body, env);
   if (!res.ok) {
     const text = await res.text();
     let message = text;
@@ -356,9 +387,7 @@ async function proxiedChat(provider, body, env, requestedModel) {
     err.status = res.status;
     throw err;
   }
-  if (body.stream) {
-    return new Response(res.body, { headers: sseHeaders() });
-  }
+  if (body.stream) return new Response(res.body, { headers: sseHeaders() });
   const text = await res.text();
   let data;
   try {
@@ -366,25 +395,16 @@ async function proxiedChat(provider, body, env, requestedModel) {
   } catch (e) {
     return fail(502, "bad_upstream", provider + " returned a non-JSON response");
   }
-  if (data && data.object === "chat.completion") {
-    data.model = requestedModel || data.model;
-  }
+  if (data && data.object === "chat.completion") data.model = requestedModel || data.model;
   return json(data);
 }
 
-/* --------------------------------------------------------------- routes */
+/* ------------------------------------------------------------ chat entry */
 
-async function handleChat(req, env) {
-  let body;
-  try {
-    body = await req.json();
-  } catch (e) {
-    return fail(400, "invalid_json", "الطلب لازم يكون JSON صحيح.");
-  }
+async function runChat(body, env) {
   if (!Array.isArray(body.messages) || !body.messages.length) {
     return fail(400, "missing_messages", "لازم تبعت messages فيها رسالة واحدة على الأقل.");
   }
-
   const requestedModel = String(body.model || "");
   const target = resolveModel(requestedModel, env);
   if (!target) {
@@ -396,19 +416,14 @@ async function handleChat(req, env) {
   }
   body.model = target.model;
 
-  if (target.provider === "workersai") {
-    return workersAiChat(body, env, requestedModel);
-  }
+  if (target.provider === "workersai") return workersAiChat(body, env, requestedModel);
 
-  // Gemini / Groq / OpenRouter: try in order, so a 429 or 5xx moves to the next
-  // configured provider instead of failing the editor.
   const order = [target.provider].concat(
     target.fallbackChain ? chainFor(env).filter((p) => p !== target.provider && p !== "workersai") : []
   );
   let lastError = null;
   for (const provider of order) {
-    const model = provider === target.provider ? target.model : DEFAULTS[provider];
-    const attempt = Object.assign({}, body, { model });
+    const attempt = Object.assign({}, body, { model: provider === target.provider ? target.model : DEFAULTS[provider] });
     try {
       return await proxiedChat(provider, attempt, env, requestedModel);
     } catch (err) {
@@ -417,18 +432,213 @@ async function handleChat(req, env) {
       if (!retryable || order.indexOf(provider) === order.length - 1) break;
     }
   }
-  // Last resort: the free Workers AI model needs no key at all.
   if (env.AI && target.provider !== "workersai") {
     try {
       return await workersAiChat(Object.assign({}, body, { model: DEFAULTS.workersai }), env, requestedModel);
     } catch (e) {}
   }
-  return fail(
-    502,
-    "upstream_error",
-    (lastError && lastError.message) || "فشل الاتصال بالمزوّد. جرّب تاني بعد شوية."
-  );
+  return fail(502, "upstream_error", (lastError && lastError.message) || "فشل الاتصال بالمزوّد. جرّب تاني بعد شوية.");
 }
+
+async function handleChat(req, env) {
+  let body;
+  try {
+    body = await req.json();
+  } catch (e) {
+    return fail(400, "invalid_json", "الطلب لازم يكون JSON صحيح.");
+  }
+  return runChat(body, env);
+}
+
+/* --------------------------------------------------- Anthropic-compatible */
+
+function fromAnthropicTools(tools) {
+  if (!Array.isArray(tools)) return undefined;
+  const out = tools
+    .map((t) => {
+      if (!t || !t.name) return null;
+      return {
+        type: "function",
+        function: {
+          name: t.name,
+          description: t.description || "",
+          parameters: t.input_schema || { type: "object", properties: {} },
+        },
+      };
+    })
+    .filter(Boolean);
+  return out.length ? out : undefined;
+}
+
+function fromAnthropicRequest(body) {
+  const messages = [];
+  if (body.system) messages.push({ role: "system", content: textOf(body.system) });
+  for (const msg of body.messages || []) {
+    if (Array.isArray(msg.content)) {
+      const textParts = [];
+      const toolResults = [];
+      for (const part of msg.content) {
+        if (typeof part === "string") textParts.push(part);
+        else if (part && part.type === "text") textParts.push(part.text || "");
+        else if (part && part.type === "tool_result") {
+          toolResults.push({
+            role: "tool",
+            tool_call_id: part.tool_use_id,
+            content: typeof part.content === "string" ? part.content : textOf(part.content),
+          });
+        } else if (part && part.type === "tool_use") {
+          textParts.push("[tool_use " + part.name + "]");
+        }
+      }
+      if (textParts.length) messages.push({ role: msg.role, content: textParts.join("\n") });
+      for (const result of toolResults) messages.push(result);
+    } else {
+      messages.push({ role: msg.role, content: textOf(msg.content) });
+    }
+  }
+  const openai = { model: body.model, messages, stream: false };
+  if (body.max_tokens != null) openai.max_tokens = body.max_tokens;
+  if (body.temperature != null) openai.temperature = body.temperature;
+  if (body.top_p != null) openai.top_p = body.top_p;
+  if (body.stop_sequences) openai.stop = body.stop_sequences;
+  const tools = fromAnthropicTools(body.tools);
+  if (tools) openai.tools = tools;
+  return openai;
+}
+
+function anthropicMessage(openaiResponse, model) {
+  const choice = (openaiResponse.choices && openaiResponse.choices[0]) || {};
+  const message = choice.message || {};
+  const content = [];
+  if (typeof message.content === "string" && message.content.length) {
+    content.push({ type: "text", text: message.content });
+  }
+  for (const call of message.tool_calls || []) {
+    let input = {};
+    try {
+      input = JSON.parse(call.function.arguments || "{}");
+    } catch (e) {
+      input = {};
+    }
+    content.push({ type: "tool_use", id: call.id, name: call.function.name, input });
+  }
+  if (!content.length) content.push({ type: "text", text: "" });
+  const stop = message.tool_calls && message.tool_calls.length ? "tool_use" : "end_turn";
+  const usage = openaiResponse.usage || {};
+  return {
+    id: openaiResponse.id || newId("msg_"),
+    type: "message",
+    role: "assistant",
+    model: model || openaiResponse.model,
+    content,
+    stop_reason: stop,
+    stop_sequence: null,
+    usage: {
+      input_tokens: usage.prompt_tokens || 0,
+      output_tokens: usage.completion_tokens || 0,
+    },
+  };
+}
+
+async function handleAnthropic(req, env) {
+  let body;
+  try {
+    body = await req.json();
+  } catch (e) {
+    return fail(400, "invalid_json", "الطلب لازم يكون JSON صحيح.");
+  }
+  const openai = fromAnthropicRequest(body);
+  const wantsStream = !!body.stream;
+  openai.stream = false; // we stream the Anthropic events ourselves
+  const res = await runChat(openai, env);
+  if (!res.ok) return res;
+  const data = await res.json();
+  if (!data || !data.choices) {
+    return fail(502, "bad_upstream", "المزوّد رجّع رد غير متوقع.");
+  }
+  const message = anthropicMessage(data, body.model);
+
+  if (!wantsStream) return json(message);
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (event, payload) =>
+        controller.enqueue(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(payload) + "\n\n"));
+
+      send("message_start", {
+        type: "message_start",
+        message: Object.assign({}, message, { content: [], stop_reason: null, usage: { input_tokens: message.usage.input_tokens, output_tokens: 0 } }),
+      });
+      let index = 0;
+      for (const block of message.content) {
+        if (block.type === "text") {
+          send("content_block_start", { type: "content_block_start", index, content_block: { type: "text", text: "" } });
+          if (block.text) {
+            send("content_block_delta", {
+              type: "content_block_delta",
+              index,
+              delta: { type: "text_delta", text: block.text },
+            });
+          }
+        } else if (block.type === "tool_use") {
+          send("content_block_start", {
+            type: "content_block_start",
+            index,
+            content_block: { type: "tool_use", id: block.id, name: block.name, input: {} },
+          });
+          send("content_block_delta", {
+            type: "content_block_delta",
+            index,
+            delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) },
+          });
+        }
+        send("content_block_stop", { type: "content_block_stop", index });
+        index += 1;
+      }
+      send("message_delta", {
+        type: "message_delta",
+        delta: { stop_reason: message.stop_reason, stop_sequence: null },
+        usage: { output_tokens: message.usage.output_tokens },
+      });
+      send("message_stop", { type: "message_stop" });
+      controller.close();
+    },
+  });
+  return new Response(stream, { headers: sseHeaders() });
+}
+
+/* ------------------------------------------------------------- embeddings */
+
+async function handleEmbeddings(req, env) {
+  if (!env.AI) return fail(503, "no_provider", "الـ embeddings محتاجة Workers AI مفعّل.");
+  let body;
+  try {
+    body = await req.json();
+  } catch (e) {
+    return fail(400, "invalid_json", "الطلب لازم يكون JSON صحيح.");
+  }
+  const input = body.input;
+  const texts = Array.isArray(input) ? input.map((x) => textOf(x)) : [textOf(input)];
+  if (!texts.length || !texts[0]) return fail(400, "missing_input", "لازم تبعت input.");
+  const model = String(body.model || EMBEDDING_MODEL);
+  const aiModel = /^@cf\//.test(model) ? model : EMBEDDING_MODEL;
+  let result;
+  try {
+    result = await env.AI.run(aiModel, { text: texts });
+  } catch (err) {
+    return fail(502, "upstream_error", "Cloudflare Workers AI: " + String((err && err.message) || err));
+  }
+  const vectors = (result && (result.data || result)) || [];
+  return json({
+    object: "list",
+    model: aiModel,
+    data: vectors.map((embedding, index) => ({ object: "embedding", index, embedding })),
+    usage: { prompt_tokens: texts.join(" ").split(/\s+/).length, total_tokens: texts.join(" ").split(/\s+/).length },
+  });
+}
+
+/* ------------------------------------------------------------ model list */
 
 function modelsList(env) {
   const data = [];
@@ -441,29 +651,30 @@ function modelsList(env) {
     add("openrouter/openrouter/auto", "openrouter");
     add("openrouter/meta-llama/llama-3.3-70b-instruct:free", "openrouter");
   }
+  if (env.AI) add(EMBEDDING_MODEL, "cloudflare");
   add("auto", "gateway");
   return { object: "list", data };
 }
 
 /* ------------------------------------------------------------------ page */
 
-function page(env) {
+function esc(text) {
+  return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function page(env, origin) {
   const have = available(env);
-  const rows = [
-    ["Cloudflare Workers AI", "workersai", "مجاني من غير أي مفتاح (10,000 Neurons في اليوم)"],
-    ["Google Gemini", "gemini", "مفتاح من Google AI Studio — طبقة مجانية"],
-    ["Groq", "groq", "مفتاح من console.groq.com — طبقة مجانية"],
-    ["OpenRouter", "openrouter", "مفتاح من openrouter.ai — موديلات مجانية"],
-  ]
-    .map((row) => {
-      const on = have.indexOf(row[1]) >= 0;
+  const rows = Object.keys(PROVIDER_INFO)
+    .map((key) => {
+      const info = PROVIDER_INFO[key];
+      const on = have.indexOf(key) >= 0;
       return (
         '<li class="' +
         (on ? "on" : "off") +
-        '"><b>' +
-        row[0] +
+        '"><span class="dot"></span><b>' +
+        info.name +
         "</b><span>" +
-        row[2] +
+        info.note +
         '</span><em>' +
         (on ? "شغّال" : "مش مفعّل") +
         "</em></li>"
@@ -471,94 +682,409 @@ function page(env) {
     })
     .join("");
 
-  const modelList = modelsList(env)
-    .data.map((m) => "<code>" + m.id + "</code>")
-    .join(" ");
+  const models = modelsList(env)
+    .data.map((m) => m.id)
+    .filter((id) => id !== "auto" && !id.startsWith("@cf/baai"));
+  const options = ['<option value="auto">auto — اختار أحسن موديل</option>']
+    .concat(models.map((m) => '<option value="' + esc(m) + '">' + esc(m) + "</option>"))
+    .join("");
+
+  const base = origin + "/v1";
+  const openCode =
+    "curl -fsSL https://opencode.ai/install | bash\n" +
+    'export OPENAI_BASE_URL="' +
+    base +
+    '"\n' +
+    'export OPENAI_API_KEY="gamal"\n' +
+    "opencode --model openai/auto";
+  const cline =
+    "Provider : OpenAI Compatible\nBase URL : " + base + "\nAPI Key  : gamal\nModel    : auto";
+  const curl =
+    'curl ' +
+    base +
+    "/chat/completions \\\n" +
+    '  -H "content-type: application/json" \\\n' +
+    "  -d '{\"model\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"اكتب دالة بايثون للعوامل الأولية\"}]}'";
+  const python =
+    "from openai import OpenAI\n\n" +
+    "client = OpenAI(base_url=\"" +
+    base +
+    '\", api_key="gamal")\n\n' +
+    'r = client.chat.completions.create(model="auto", messages=[\n' +
+    '    {"role": "user", "content": "اشرح لي recursion في سطرين"}\n' +
+    "])\n" +
+    "print(r.choices[0].message.content)";
+  const claudeCode =
+    'export ANTHROPIC_BASE_URL="' + origin + '"\n' + 'export ANTHROPIC_AUTH_TOKEN="gamal"\n' + "claude";
+
+  const tabs = [
+    ["OpenCode", openCode],
+    ["Cline / Continue", cline],
+    ["curl", curl],
+    ["Python", python],
+    ["Claude Code", claudeCode],
+  ];
+
+  const tabButtons = tabs
+    .map(
+      (t, i) =>
+        '<button class="tab' + (i === 0 ? " active" : "") + '" data-tab="t' + i + '">' + esc(t[0]) + "</button>"
+    )
+    .join("");
+  const tabPanes = tabs
+    .map(
+      (t, i) =>
+        '<div class="pane' +
+        (i === 0 ? " active" : "") +
+        '" id="t' +
+        i +
+        '"><pre><code>' +
+        esc(t[1]) +
+        '</code></pre><button class="copy" data-copy="t' +
+        i +
+        '">نسخ</button></div>'
+    )
+    .join("");
 
   const authNote = env.GATEWAY_TOKEN
-    ? '<p class="ok">البوابة مقفولة بمفتاح <code>GATEWAY_TOKEN</code>، وكل طلب لازم يبعته في <code>Authorization: Bearer</code>.</p>'
-    : '<p class="warn">البوابة مفتوحة لأي حد يعرف الرابط. لو عايز تقفلها: Settings ← Variables and Secrets ← ضيف <code>GATEWAY_TOKEN</code> بأي كلمة تختارها، وبعدها حط نفس الكلمة في المحرر.</p>';
+    ? '<p class="ok">البوابة مقفولة بمفتاح <code>GATEWAY_TOKEN</code>: أي محرر لازم يبعته في خانة API Key.</p>'
+    : '<p class="warn">البوابة مفتوحة لأي حد يعرف الرابط. عشان تقفلها: Settings ← Variables and Secrets ← ضيف <code>GATEWAY_TOKEN</code> بأي كلمة تختارها، وحطها في المحرر.</p>';
 
   return `<!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>بوابة الكود — جمال أيمن</title>
+<meta name="description" content="موديل ذكاء اصطناعي مجاني داخل أي محرر كود">
 <style>
-:root{--bg:#0d1117;--card:#161b22;--line:#232b36;--fg:#e6edf3;--dim:#8b949e;--acc:#f0b429}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 system-ui,"Segoe UI",Tahoma,sans-serif}
-main{max-width:820px;margin:0 auto;padding:24px 18px 60px}
-h1{font-size:24px;margin:0 0 4px}h1 span{color:var(--acc)}
-p.sub{color:var(--dim);margin:0 0 22px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 16px}
-h2{font-size:16px;margin:0 0 12px;color:var(--acc)}
+:root{--bg:#0b0f14;--card:#131a23;--card2:#0f151d;--line:#222c38;--fg:#e6edf3;--dim:#8b98a5;--acc:#f0b429;--ok:#3fb950;--bad:#f85149}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#1b2431 0%,var(--bg) 60%);color:var(--fg);font:15px/1.75 system-ui,"Segoe UI",Tahoma,sans-serif}
+main{max-width:880px;margin:0 auto;padding:28px 18px 70px}
+header{margin-bottom:22px}
+h1{font-size:27px;margin:0 0 6px;letter-spacing:-.3px}
+h1 span{color:var(--acc)}
+p.sub{color:var(--dim);margin:0;font-size:14.5px}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.badge{font-size:12.5px;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:4px 11px;color:var(--dim)}
+.badge b{color:var(--fg);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:0 0 16px}
+h2{font-size:16px;margin:0 0 14px;color:var(--acc);display:flex;align-items:center;gap:8px}
+h2 small{color:var(--dim);font-weight:400;font-size:12.5px}
 ul.prov{list-style:none;margin:0;padding:0}
-ul.prov li{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}
-ul.prov li:last-child{border:0}ul.prov span{color:var(--dim);flex:1 1 200px}
-ul.prov em{font-style:normal;font-size:12px;padding:2px 8px;border-radius:99px}
-li.on em{background:#16351f;color:#3fb950}li.off em{background:#2d1a1a;color:#f85149}
-code{background:#0b0f14;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px;word-break:break-all}
-.ok{color:#3fb950;margin:0}.warn{color:var(--acc);margin:0}
-pre{background:#0b0f14;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:13px}
-#log{min-height:80px;max-height:340px;overflow:auto;background:#0b0f14;border:1px solid var(--line);border-radius:8px;padding:12px;white-space:pre-wrap}
-#log .u{color:var(--acc)}#log .a{color:#79c0ff}
-form{display:flex;gap:8px;margin-top:10px}
-input[type=text]{flex:1;background:#0b0f14;border:1px solid var(--line);border-radius:8px;color:var(--fg);padding:10px}
-button{background:var(--acc);color:#0d1117;border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer}
-button:disabled{opacity:.5}
-footer{color:var(--dim);font-size:12px;text-align:center;margin-top:26px}
+ul.prov li{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+ul.prov li:last-child{border:0}
+ul.prov li span:not(.dot){color:var(--dim);flex:1 1 190px;font-size:13px}
+ul.prov em{font-style:normal;font-size:12px;padding:2px 9px;border-radius:99px}
+li.on em{background:#12301c;color:var(--ok)}li.off em{background:#2d1a1a;color:var(--bad)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+li.on .dot{background:var(--ok)}li.off .dot{background:#3a4553}
+code{background:#0a0e13;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:13px;overflow:auto;font-size:13px;margin:0;direction:ltr;text-align:left}
+pre code{background:none;border:0;padding:0;white-space:pre}
+.ok{color:var(--ok);margin:12px 0 0;font-size:13.5px}
+.warn{color:var(--acc);margin:12px 0 0;font-size:13.5px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tab{background:var(--card2);color:var(--dim);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;font-family:inherit}
+.tab.active{color:var(--fg);border-color:#3a4655;background:#1a2330}
+.pane{display:none;position:relative}.pane.active{display:block}.pane pre{padding-top:36px}
+.copy{position:absolute;top:10px;left:10px;background:#1a2330;color:var(--dim);border:1px solid var(--line);border-radius:7px;padding:3px 10px;font-size:12px;cursor:pointer;font-family:inherit}
+.copy:hover{color:var(--fg)}
+#log{min-height:120px;max-height:420px;overflow:auto;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:14px}
+#log .row{margin:0 0 14px}
+#log .who{font-size:11.5px;color:var(--dim);margin-bottom:3px}
+#log .u{color:var(--acc);font-weight:600}
+#log .a{color:#79c0ff;font-weight:600}
+#log .body{white-space:pre-wrap;word-break:break-word}
+#log pre{margin:8px 0;position:relative;padding-top:34px}
+#log .cbtn{position:absolute;top:6px;left:6px;font-size:11px;background:#1a2330;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:2px 8px;cursor:pointer}
+#log .mdh{font-weight:700;margin:10px 0 4px;white-space:pre-wrap}
+#log .mdl{margin:6px 0;padding-inline-start:20px}
+#log .mdl li{margin:3px 0}
+#log blockquote{border-inline-start:3px solid var(--line);margin:8px 0;padding-inline-start:10px;color:var(--dim);white-space:pre-wrap}
+#log .body code{background:#0a0e13;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12.5px;direction:ltr;display:inline-block}
+.composer{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+select,textarea,input[type=text]{background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--fg);padding:11px;font:inherit}
+select{min-width:170px}
+textarea{flex:1 1 320px;resize:vertical;min-height:52px;max-height:180px}
+button.primary{background:var(--acc);color:#0b0f14;border:0;border-radius:10px;padding:11px 20px;font-weight:700;cursor:pointer;font-family:inherit}
+button.primary:disabled{opacity:.45;cursor:default}
+button.ghost{background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:10px;padding:11px 14px;cursor:pointer;font-family:inherit}
+.hint{color:var(--dim);font-size:12.5px;margin-top:10px}
+p code,.hint code,li code{unicode-bidi:isolate;direction:ltr;white-space:nowrap;display:inline-block;max-width:100%}
+footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
+@media(max-width:520px){h1{font-size:22px}main{padding:20px 13px 60px}}
 </style></head><body><main>
+<header>
 <h1>بوابة <span>الكود</span></h1>
-<p class="sub">موديل ذكاء اصطناعي مجاني في أي محرر كود — نسخة ${VERSION}</p>
+<p class="sub">موديل ذكاء اصطناعي مجاني جوّه أي محرر كود — من غير مفتاح، من غير كمبيوتر. نسخة ${VERSION}</p>
+<div class="badges">
+<div class="badge">المزوّدون الشغّالون: <b>${have.length ? have.join(" + ") : "لا شيء"}</b></div>
+<div class="badge">اللغة: <b>OpenAI API</b></div>
+<div class="badge">المسار: <b>/v1</b></div>
+</div>
+</header>
 
-<div class="card"><h2>المزوّدون</h2><ul class="prov">${rows}</ul>${authNote}</div>
-
-<div class="card"><h2>العنوان اللي تحطه في المحرر</h2>
-<p>Base URL:</p><pre id="base"></pre>
-<p>API Key: أي كلمة (أو قيمة <code>GATEWAY_TOKEN</code> لو مفعّلة)</p>
-<p>الموديلات المتاحة:</p><p>${modelList}</p></div>
-
-<div class="card"><h2>جرّب من هنا</h2>
-<div id="log">اكتب سؤال وهتلاقي الرد بيتكتب لوحده.</div>
-<form id="f"><input id="q" type="text" placeholder="مثال: اكتب دالة بايثون تحسب الأعداد الأولية" autocomplete="off"><button id="b">ابعت</button></form>
+<div class="card">
+<h2>جرّبه دلوقتي <small>من المتصفح، من غير أي إعداد</small></h2>
+<div id="log"><div class="row"><div class="who">البوابة</div><div class="body">اكتب سؤالك تحت وهتلاقي الرد بيتكتب حرف بحرف.</div></div></div>
+<div class="composer">
+<select id="model">${options}</select>
+<textarea id="q" placeholder="مثال: اكتب دالة JS ترتّب مصفوفة أسماء عربية" rows="1"></textarea>
+<button class="primary" id="send">ابعت</button>
+<button class="ghost" id="stop" hidden>وقف</button>
+<button class="ghost" id="clear">مسح</button>
+</div>
+<div class="hint" id="hint">بيستخدم الموديل اللي في القائمة. لو الطلب طويل، الرد ممكن ياخد ثواني.</div>
 </div>
 
-<footer>© جمال أيمن — MIT</footer>
+<div class="card">
+<h2>ركّبه في محررك <small>انسخ والصق</small></h2>
+<div class="tabs">${tabButtons}</div>
+${tabPanes}
+<div class="hint">Base URL دايمًا: <code>${esc(base)}</code> — و API Key أي كلمة (أو قيمة <code>GATEWAY_TOKEN</code> لو مفعّلة).</div>
+</div>
+
+<div class="card">
+<h2>المزوّدون <small>اللي شغّال واللي ممكن تفعّله</small></h2>
+<ul class="prov">${rows}</ul>
+${authNote}
+<p class="hint">لإضافة مفتاح: Workers &amp; Pages ← هذا الـ Worker ← Settings ← Variables and Secrets ← Add، والنوع Secret. المفاتيح عمرها ما تتحفظ في الكود.</p>
+</div>
+
+<div class="card">
+<h2>المسارات المتاحة <small>للمهندسين</small></h2>
+<p><code>GET /v1/models</code> — قائمة الموديلات</p>
+<p><code>POST /v1/chat/completions</code> — محادثة، بث، وأدوات (tool calling)</p>
+<p><code>POST /v1/messages</code> — صيغة Anthropic لأدوات زي Claude Code</p>
+<p><code>POST /v1/embeddings</code> — تحويل النص لأرقام للبحث</p>
+<p><code>GET /health</code> — فحص سريع</p>
+</div>
+
+<footer>© جمال أيمن — MIT · نسخة ${VERSION}</footer>
 </main>
 <script>
-const base = location.origin + "/v1";
-document.getElementById("base").textContent = base;
-const log = document.getElementById("log"), q = document.getElementById("q"), b = document.getElementById("b");
-const token = ${JSON.stringify(env.GATEWAY_TOKEN ? "GATEWAY_TOKEN" : "")};
-function line(cls, text){ const d = document.createElement("div"); d.className = cls; d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
-document.getElementById("f").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const text = q.value.trim(); if (!text) return;
-  q.value = ""; b.disabled = true;
-  line("u", "أنت: " + text);
-  const answer = line("a", "…");
+const log = document.getElementById("log");
+const q = document.getElementById("q");
+const send = document.getElementById("send");
+const stopBtn = document.getElementById("stop");
+const modelSel = document.getElementById("model");
+let controller = null;
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".pane").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(btn.dataset.tab).classList.add("active");
+  });
+});
+document.querySelectorAll(".copy").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const text = document.querySelector("#" + btn.dataset.copy + " code").innerText;
+    try { await navigator.clipboard.writeText(text); btn.textContent = "تم النسخ"; }
+    catch (e) { btn.textContent = "اختار يدوي"; }
+    setTimeout(() => (btn.textContent = "نسخ"), 1500);
+  });
+});
+
+function addRow(who, cls, text) {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = '<div class="who ' + cls + '">' + who + "</div>";
+  const body = document.createElement("div");
+  body.className = "body";
+  body.textContent = text;
+  row.appendChild(body);
+  log.appendChild(row);
+  log.scrollTop = log.scrollHeight;
+  return body;
+}
+
+function escHtml(text) {
+  return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function mdInline(text) {
+  const bits = String(text).split(/(\`[^\`\\n]+\`)/);
+  return bits
+    .map((b) => {
+      if (b.length > 1 && b[0] === "\`" && b[b.length - 1] === "\`") {
+        return "<code>" + escHtml(b.slice(1, -1)) + "</code>";
+      }
+      let h = escHtml(b);
+      h = h.replace(/\\*\\*([^*]+)\\*\\*/g, "<strong>$1</strong>");
+      h = h.replace(/(^|[\\s(])\\*([^*\\n]+)\\*/g, "$1<em>$2</em>");
+      h = h.replace(/(^|[\\s(])_([^_\\n]+)_(?=[\\s).,؛،!?]|$)/g, "$1<em>$2</em>");
+      h = h.replace(/\\*\\*/g, "");
+      return h;
+    })
+    .join("");
+}
+
+function mdBlocks(text, target) {
+  const lines = String(text).split("\\n");
+  let i = 0;
+  while (i < lines.length) {
+    const t = lines[i].trim();
+    if (!t) { i++; continue; }
+    if (/^#{1,6}\\s/.test(t)) {
+      const el = document.createElement("div");
+      el.className = "mdh";
+      el.innerHTML = mdInline(t.replace(/^#{1,6}\\s*/, ""));
+      target.appendChild(el);
+      i++;
+      continue;
+    }
+    if (/^([-*+]|\\d+[.)])\\s+/.test(t)) {
+      const ul = document.createElement("ul");
+      ul.className = "mdl";
+      while (i < lines.length && /^([-*+]|\\d+[.)])\\s+/.test(lines[i].trim())) {
+        const li = document.createElement("li");
+        li.innerHTML = mdInline(lines[i].trim().replace(/^([-*+]|\\d+[.)])\\s+/, ""));
+        ul.appendChild(li);
+        i++;
+      }
+      target.appendChild(ul);
+      continue;
+    }
+    if (/^>\\s?/.test(t)) {
+      const bq = document.createElement("blockquote");
+      bq.innerHTML = mdInline(t.replace(/^>\\s?/, ""));
+      target.appendChild(bq);
+      i++;
+      continue;
+    }
+    const el = document.createElement("div");
+    el.style.whiteSpace = "pre-wrap";
+    el.innerHTML = mdInline(lines[i]);
+    target.appendChild(el);
+    i++;
+  }
+}
+
+function render(target, text) {
+  const parts = text.split(/\`\`\`/);
+  target.innerHTML = "";
+  parts.forEach((part, i) => {
+    if (i % 2 === 1) {
+      const code = part.replace(/^[a-zA-Z0-9+#-]*\\n/, "");
+      const pre = document.createElement("pre");
+      const btn = document.createElement("button");
+      btn.className = "cbtn";
+      btn.textContent = "نسخ";
+      btn.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(code); btn.textContent = "تم"; }
+        catch (e) { btn.textContent = "لا"; }
+        setTimeout(() => (btn.textContent = "نسخ"), 1200);
+      });
+      pre.appendChild(btn);
+      const codeEl = document.createElement("code");
+      codeEl.textContent = code;
+      pre.appendChild(codeEl);
+      target.appendChild(pre);
+    } else if (part.trim()) {
+      mdBlocks(part.replace(/^\\n+|\\n+$/g, ""), target);
+    }
+  });
+  log.scrollTop = log.scrollHeight;
+}
+
+let paintTarget = null;
+let paintText = "";
+let paintQueued = false;
+function renderSoon(target, text) {
+  paintTarget = target;
+  paintText = text;
+  if (paintQueued) return;
+  paintQueued = true;
+  requestAnimationFrame(() => {
+    paintQueued = false;
+    render(paintTarget, paintText);
+  });
+}
+
+async function ask() {
+  const text = q.value.trim();
+  if (!text) return;
+  q.value = "";
+  send.disabled = true;
+  stopBtn.hidden = false;
+  addRow("أنت", "u", text);
+  const answer = addRow("الموديل", "a", "…");
+  let out = "";
+  const started = Date.now();
+  controller = new AbortController();
   try {
     const headers = { "content-type": "application/json" };
-    const key = localStorage.getItem("gw-token");
-    if (key) headers.authorization = "Bearer " + key;
-    else if (token) headers.authorization = "Bearer " + (prompt("مفتاح البوابة (GATEWAY_TOKEN):") || "");
-    const res = await fetch("/v1/chat/completions", { method: "POST", headers,
-      body: JSON.stringify({ model: "auto", stream: true, messages: [{ role: "user", content: text }] }) });
-    if (!res.ok || !res.body) { answer.textContent = "خطأ: " + (await res.text()); return; }
-    const reader = res.body.getReader(); const dec = new TextDecoder(); let out = ""; let buf = "";
+    const key = localStorage.getItem("gw-key") || "gamal";
+    headers.authorization = "Bearer " + key;
+    const res = await fetch("/v1/chat/completions", {
+      method: "POST",
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: modelSel.value,
+        stream: true,
+        messages: [{ role: "user", content: text }],
+      }),
+    });
+    if (!res.ok || !res.body) {
+      answer.textContent = "خطأ: " + (await res.text());
+      return;
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
     for (;;) {
-      const { done, value } = await reader.read(); if (done) break;
+      const { done, value } = await reader.read();
+      if (done) break;
       buf += dec.decode(value, { stream: true });
-      const parts = buf.split("\\n\\n"); buf = parts.pop();
-      for (const part of parts) {
-        const row = part.trim(); if (!row.startsWith("data:")) continue;
-        const payload = row.slice(5).trim(); if (payload === "[DONE]") continue;
-        try { const j = JSON.parse(payload); const d = j.choices && j.choices[0] && j.choices[0].delta;
-          if (d && d.content) { out += d.content; answer.textContent = "الموديل: " + out; } } catch (err) {}
+      const events = buf.split("\\n\\n");
+      buf = events.pop();
+      for (const ev of events) {
+        const line = ev.trim();
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (payload === "[DONE]") continue;
+        try {
+          const data = JSON.parse(payload);
+          const delta = data.choices && data.choices[0] && data.choices[0].delta;
+          if (delta && delta.content) {
+            out += delta.content;
+            renderSoon(answer, out);
+          }
+        } catch (e) {}
       }
     }
-    if (!out) answer.textContent = "الموديل مرجّعش نص.";
-  } catch (err) { answer.textContent = "خطأ: " + err.message; }
-  finally { b.disabled = false; }
+    if (!out) answer.textContent = "الموديل مرجّعش نص. جرّب موديل تاني من القائمة.";
+    else {
+      render(answer, out);
+      const secs = ((Date.now() - started) / 1000).toFixed(1);
+      document.getElementById("hint").textContent = "خلص في " + secs + " ثانية · " + out.length + " حرف";
+    }
+  } catch (err) {
+    if (err.name === "AbortError") {
+      answer.textContent = out + "\\n\\n[وقفت]";
+    } else {
+      answer.textContent = "خطأ: " + err.message;
+    }
+  } finally {
+    send.disabled = false;
+    stopBtn.hidden = true;
+    controller = null;
+  }
+}
+
+send.addEventListener("click", ask);
+stopBtn.addEventListener("click", () => controller && controller.abort());
+document.getElementById("clear").addEventListener("click", () => {
+  log.innerHTML = "";
+});
+q.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    ask();
+  }
 });
 </script></body></html>`;
 }
@@ -573,8 +1099,8 @@ export default {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
     if (path === "/" && req.method === "GET") {
-      return new Response(page(env), {
-        headers: headers({ "content-type": "text/html; charset=utf-8" }),
+      return new Response(page(env, url.origin), {
+        headers: headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }),
       });
     }
 
@@ -591,6 +1117,18 @@ export default {
       if (!authorized(req, env)) return fail(401, "unauthorized", "المفتاح غلط أو ناقص.");
       if (req.method !== "POST") return fail(405, "method_not_allowed", "استخدم POST.");
       return handleChat(req, env);
+    }
+
+    if (path === "/v1/messages" || path === "/messages") {
+      if (!authorized(req, env)) return fail(401, "unauthorized", "المفتاح غلط أو ناقص.");
+      if (req.method !== "POST") return fail(405, "method_not_allowed", "استخدم POST.");
+      return handleAnthropic(req, env);
+    }
+
+    if (path === "/v1/embeddings" || path === "/embeddings") {
+      if (!authorized(req, env)) return fail(401, "unauthorized", "المفتاح غلط أو ناقص.");
+      if (req.method !== "POST") return fail(405, "method_not_allowed", "استخدم POST.");
+      return handleEmbeddings(req, env);
     }
 
     return fail(404, "not_found", "المسار مش موجود. جرّب /v1/chat/completions أو /v1/models.");

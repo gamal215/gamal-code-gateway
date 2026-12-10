@@ -13,9 +13,13 @@
 ```
 
 - `GET /v1/models` — قائمة الموديلات المتاحة.
-- `POST /v1/chat/completions` — محادثة كاملة، مع `stream: true` للبث المباشر.
-- `GET /` — صفحة عربية فيها حالة المزوّدين وشات تجريبي من المتصفح.
+- `POST /v1/chat/completions` — محادثة كاملة، مع `stream: true` للبث المباشر، و`tools` / `tool_choice` لاستدعاء الأدوات.
+- `POST /v1/messages` — نفس المحادثة بس بشكل Anthropic، عشان **Claude Code** وأي أداة بتكلم Anthropic تشتغل على البوابة من غير ما تعدّل حاجة.
+- `POST /v1/embeddings` — تمثيلات نصية من `@cf/baai/bge-m3` (1024 بُعد) مجانًا على Workers AI.
+- `GET /` — صفحة عربية فيها شات تجريبي من المتصفح، وتبويبات نسخ-ولصق لكل محرر، وحالة المزوّدين.
 - `GET /health` — فحص سريع.
+
+الصفحة فيها شات شغّال جوّه المتصفح: بيكتب الرد حرف بحرف، بيعرض كود بألوان وزر نسخ، وفيه زرار وقف. جرّبه قبل ما تركّب أي حاجة — لو ردّ يبقى البوابة والمفاتيح تمام.
 
 أي اسم موديل بيبعته المحرر (زي `gpt-4o` أو `claude-3-5-sonnet`) البوابة بتحوّله تلقائي للموديل المجاني المتاح، فمش محتاج تظبّط أسماء.
 
@@ -93,6 +97,34 @@ opencode --model openai/auto
 
 اختار Provider = **OpenAI Compatible**، وحط الـ Base URL والـ API Key فوق، واسم الموديل `auto`.
 
+### Claude Code (بشكل Anthropic)
+
+```bash
+export ANTHROPIC_BASE_URL="https://gamal-code-gateway.becky-assistant.workers.dev"
+export ANTHROPIC_AUTH_TOKEN="any"
+claude
+```
+
+البوابة بتفهم شكل Anthropic على `/v1/messages` وبتحوّله للمزوّد المجاني، وبتدعم البث واستدعاء الأدوات.
+
+### استدعاء الأدوات (tool calling)
+
+```bash
+curl https://gamal-code-gateway.becky-assistant.workers.dev/v1/chat/completions \
+  -H "content-type: application/json" \
+  -d '{"model":"auto","messages":[{"role":"user","content":"الجو في القاهرة؟"}],"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]}'
+```
+
+الرد بيرجع `finish_reason: "tool_calls"` وفيه `tool_calls` بالشكل اللي OpenAI بتوقعه، فمحررات زي Cline وOpenCode تشتغل بيه.
+
+### التمثيلات النصية (embeddings)
+
+```bash
+curl https://gamal-code-gateway.becky-assistant.workers.dev/v1/embeddings \
+  -H "content-type: application/json" \
+  -d '{"model":"bge-m3","input":["بوابة الكود","code gateway"]}'
+```
+
 ### تجربة سريعة من الطرفية
 
 ```bash
@@ -107,7 +139,7 @@ curl https://gamal-code-gateway.becky-assistant.workers.dev/v1/chat/completions 
 npm test
 ```
 
-اختبارات محلية من غير شبكة: التوجيه، البث، المصادقة، والأخطاء.
+اختبارات محلية من غير شبكة: التوجيه، البث، المصادقة، الأخطاء، استدعاء الأدوات، `/v1/messages` (كامل وبث)، `/v1/embeddings`، وصفحة الـ HTML. `npm test` بيشغّل الملفين: 26 + 25 اختبار.
 
 ## الحدود الحقيقية
 
@@ -127,7 +159,8 @@ MIT — شوف [LICENSE](LICENSE). © جمال أيمن.
 An OpenAI-compatible gateway on Cloudflare Workers that puts a free AI model inside any code editor — no Telegram account automation, no computer needed.
 
 - Providers: Workers AI (no key, free daily allocation), Google Gemini free tier, Groq, OpenRouter. Keys are Worker secrets, never in the repo.
-- Endpoints: `GET /v1/models`, `POST /v1/chat/completions` (streaming), `GET /` (Arabic status page + chat), `GET /health`.
+- Endpoints: `GET /v1/models`, `POST /v1/chat/completions` (streaming + tools), `POST /v1/messages` (Anthropic shape, for Claude Code), `POST /v1/embeddings` (bge-m3), `GET /` (Arabic page with a live chat, copy-paste setups per editor, provider status), `GET /health`.
+- Tool calling is normalized to the OpenAI shape (`tool_calls`, `finish_reason: "tool_calls"`, streaming tool deltas) for every provider.
 - Unknown model names fall back to the best configured provider, and `429`/`5xx` falls through to the next one.
 - Deploy: dashboard paste, `wrangler deploy`, or GitHub Workers Builds.
 
