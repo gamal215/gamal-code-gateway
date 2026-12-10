@@ -169,6 +169,9 @@ async function main() {
   check("falls back to next workers ai model", res.status === 200 && fb.choices[0].message.content === "من موديل تاني", JSON.stringify(seen));
   check("fallback reports served model", res.headers.get("x-gateway-model") && res.headers.get("x-gateway-model") !== "@cf/openai/gpt-oss-120b", res.headers.get("x-gateway-model"));
 
+  // the chat keeps its conversation in the browser
+  check("chat persists in localStorage", html.includes("gw-chat-v1") && html.includes("restoreChat") && html.includes("saveChat"));
+
   // the Arabic setup guide
   res = await worker.fetch(new Request("https://gw.example.workers.dev/guide"), env);
   const guideHtml = await res.text();

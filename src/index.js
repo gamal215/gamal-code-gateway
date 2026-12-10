@@ -17,7 +17,7 @@
  *   openrouter  env.OPENROUTER_API_KEY          OpenRouter free models
  */
 
-const VERSION = "2.2.0";
+const VERSION = "2.3.0";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -933,6 +933,39 @@ function addRow(who, cls, text) {
   return body;
 }
 
+const STORE = "gw-chat-v1";
+
+function saveChat() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({ v: 1, at: Date.now(), messages: chatLog }));
+  } catch (e) {}
+}
+
+function restoreChat() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(STORE) || "null");
+  } catch (e) {
+    saved = null;
+  }
+  if (!saved || !Array.isArray(saved.messages) || !saved.messages.length) return;
+  saved.messages.forEach((m) => {
+    if (!m || typeof m.content !== "string" || !m.content) return;
+    if (m.role === "user") {
+      addRow("أنت", "u", m.content);
+      chatLog.push({ role: "user", content: m.content });
+    } else {
+      const body = addRow("الموديل", "a", "");
+      render(body, m.content);
+      chatLog.push({ role: "assistant", content: m.content });
+    }
+  });
+  while (chatLog.length > 12) chatLog.shift();
+  const mins = Math.max(1, Math.round((Date.now() - (saved.at || Date.now())) / 60000));
+  document.getElementById("hint").textContent =
+    "كمّلت المحادثة اللي قبل كده (" + chatLog.length + " رسالة، آخرها قبل " + mins + " دقيقة). زرار مسح بيبدأ من جديد.";
+}
+
 function addMeta(bodyEl, text) {
   const row = bodyEl.parentNode;
   let meta = row.querySelector(".meta");
@@ -1116,6 +1149,7 @@ async function ask() {
       chatLog.push({ role: "user", content: text });
       chatLog.push({ role: "assistant", content: out });
       while (chatLog.length > 12) chatLog.shift();
+      saveChat();
     }
   } catch (err) {
     if (err.name === "AbortError") {
@@ -1124,6 +1158,7 @@ async function ask() {
         chatLog.push({ role: "user", content: text });
         chatLog.push({ role: "assistant", content: out });
         while (chatLog.length > 12) chatLog.shift();
+        saveChat();
       }
     } else {
       answer.textContent = "خطأ: " + err.message;
@@ -1140,6 +1175,9 @@ stopBtn.addEventListener("click", () => controller && controller.abort());
 document.getElementById("clear").addEventListener("click", () => {
   log.innerHTML = "";
   chatLog.length = 0;
+  try {
+    localStorage.removeItem(STORE);
+  } catch (e) {}
   document.getElementById("hint").textContent = "اتمسح. اسأل من جديد.";
 });
 q.addEventListener("keydown", (e) => {
@@ -1148,6 +1186,7 @@ q.addEventListener("keydown", (e) => {
     ask();
   }
 });
+restoreChat();
 </script></body></html>`;
 }
 
