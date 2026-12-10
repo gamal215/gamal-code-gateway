@@ -17,13 +17,14 @@
  *   openrouter  env.OPENROUTER_API_KEY          OpenRouter free models
  */
 
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "*",
   "access-control-allow-methods": "GET, POST, OPTIONS",
   "access-control-max-age": "86400",
+  "access-control-expose-headers": "x-gateway-model, x-gateway-provider",
 };
 
 const WORKERS_AI_MODELS = [
@@ -76,11 +77,18 @@ function headers(extra) {
   return Object.assign({}, CORS, extra || {});
 }
 
-function json(data, status) {
+function json(data, status, extra) {
   return new Response(JSON.stringify(data, null, 2), {
     status: status || 200,
-    headers: headers({ "content-type": "application/json; charset=utf-8" }),
+    headers: headers(Object.assign({ "content-type": "application/json; charset=utf-8" }, extra || {})),
   });
+}
+
+function modelHeaders(model, provider) {
+  const out = {};
+  if (model) out["x-gateway-model"] = String(model);
+  if (provider) out["x-gateway-provider"] = String(provider);
+  return out;
 }
 
 function fail(status, type, message) {
@@ -307,15 +315,24 @@ async function workersAiChat(body, env, requestedModel) {
   if (body.top_p != null) input.top_p = body.top_p;
   if (body.tools) input.tools = body.tools;
 
+  const candidates = [model];
+  for (const alt of WORKERS_AI_MODELS) {
+    if (alt !== model && candidates.length < 3) candidates.push(alt);
+  }
+
   let result;
   let lastError = null;
-  for (const attempt of [input, input.tools ? Object.assign({}, input, { tools: undefined }) : null]) {
-    if (!attempt) break;
-    try {
-      result = await env.AI.run(model, attempt);
-      break;
-    } catch (err) {
-      lastError = err;
+  let served = model;
+  outer: for (const candidate of candidates) {
+    for (const attempt of [input, input.tools ? Object.assign({}, input, { tools: undefined }) : null]) {
+      if (!attempt) break;
+      try {
+        result = await env.AI.run(candidate, attempt);
+        served = candidate;
+        break outer;
+      } catch (err) {
+        lastError = err;
+      }
     }
   }
   if (result == null) {
@@ -323,8 +340,8 @@ async function workersAiChat(body, env, requestedModel) {
   }
 
   if (stream && result instanceof ReadableStream) {
-    return new Response(convertWorkersAiStream(result, requestedModel || model, id, created), {
-      headers: sseHeaders(),
+    return new Response(convertWorkersAiStream(result, requestedModel || served, id, created), {
+      headers: Object.assign({}, sseHeaders(), modelHeaders(served, "workersai")),
     });
   }
 
@@ -352,7 +369,8 @@ async function workersAiChat(body, env, requestedModel) {
     choices: [{ index: 0, message, finish_reason: toolCalls ? "tool_calls" : "stop" }],
   };
   if (result && result.usage) payload.usage = result.usage;
-  return json(payload);
+  payload.gateway = { provider: "workersai", model: served };
+  return json(payload, 200, modelHeaders(served, "workersai"));
 }
 
 /* ------------------------------------------------------- upstream proxy */
@@ -387,7 +405,11 @@ async function proxiedChat(provider, body, env, requestedModel) {
     err.status = res.status;
     throw err;
   }
-  if (body.stream) return new Response(res.body, { headers: sseHeaders() });
+  if (body.stream) {
+    return new Response(res.body, {
+      headers: Object.assign({}, sseHeaders(), modelHeaders(requestedModel || body.model, provider)),
+    });
+  }
   const text = await res.text();
   let data;
   try {
@@ -395,8 +417,13 @@ async function proxiedChat(provider, body, env, requestedModel) {
   } catch (e) {
     return fail(502, "bad_upstream", provider + " returned a non-JSON response");
   }
-  if (data && data.object === "chat.completion") data.model = requestedModel || data.model;
-  return json(data);
+  if (data && data.object === "chat.completion") {
+    const served = data.model;
+    data.model = requestedModel || data.model;
+    data.gateway = { provider: provider, model: served };
+    return json(data, 200, modelHeaders(served, provider));
+  }
+  return json(data, 200, modelHeaders(data && data.model, provider));
 }
 
 /* ------------------------------------------------------------ chat entry */
@@ -795,6 +822,7 @@ pre code{background:none;border:0;padding:0;white-space:pre}
 #log .u{color:var(--acc);font-weight:600}
 #log .a{color:#79c0ff;font-weight:600}
 #log .body{white-space:pre-wrap;word-break:break-word}
+#log .meta{font-size:11.5px;color:var(--dim);margin-top:6px;text-align:right;overflow-wrap:anywhere}
 #log pre{margin:8px 0;position:relative;padding-top:34px}
 #log .cbtn{position:absolute;top:6px;left:6px;font-size:11px;background:#1a2330;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:2px 8px;cursor:pointer}
 #log .mdh{font-weight:700;margin:10px 0 4px;white-space:pre-wrap}
@@ -868,6 +896,7 @@ const q = document.getElementById("q");
 const send = document.getElementById("send");
 const stopBtn = document.getElementById("stop");
 const modelSel = document.getElementById("model");
+const chatLog = [];
 let controller = null;
 
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -898,6 +927,18 @@ function addRow(who, cls, text) {
   log.appendChild(row);
   log.scrollTop = log.scrollHeight;
   return body;
+}
+
+function addMeta(bodyEl, text) {
+  const row = bodyEl.parentNode;
+  let meta = row.querySelector(".meta");
+  if (!meta) {
+    meta = document.createElement("div");
+    meta.className = "meta";
+    row.appendChild(meta);
+  }
+  meta.textContent = text;
+  log.scrollTop = log.scrollHeight;
 }
 
 function escHtml(text) {
@@ -1025,13 +1066,16 @@ async function ask() {
       body: JSON.stringify({
         model: modelSel.value,
         stream: true,
-        messages: [{ role: "user", content: text }],
+        messages: chatLog.concat([{ role: "user", content: text }]).slice(-12),
       }),
     });
     if (!res.ok || !res.body) {
       answer.textContent = "خطأ: " + (await res.text());
+      addMeta(answer, "");
       return;
     }
+    const servedFull = res.headers.get("x-gateway-model") || modelSel.value;
+    const served = servedFull.split("/").pop();
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
@@ -1056,15 +1100,27 @@ async function ask() {
         } catch (e) {}
       }
     }
-    if (!out) answer.textContent = "الموديل مرجّعش نص. جرّب موديل تاني من القائمة.";
-    else {
+    if (!out) {
+      answer.textContent = "الموديل مرجّعش نص. جرّب موديل تاني من القائمة.";
+      addMeta(answer, "");
+    } else {
       render(answer, out);
       const secs = ((Date.now() - started) / 1000).toFixed(1);
-      document.getElementById("hint").textContent = "خلص في " + secs + " ثانية · " + out.length + " حرف";
+      addMeta(answer, "الموديل: " + served + " · " + secs + " ثانية");
+      document.getElementById("hint").textContent =
+        "خلص في " + secs + " ثانية · " + out.length + " حرف · الرد جاي من " + served;
+      chatLog.push({ role: "user", content: text });
+      chatLog.push({ role: "assistant", content: out });
+      while (chatLog.length > 12) chatLog.shift();
     }
   } catch (err) {
     if (err.name === "AbortError") {
       answer.textContent = out + "\\n\\n[وقفت]";
+      if (out) {
+        chatLog.push({ role: "user", content: text });
+        chatLog.push({ role: "assistant", content: out });
+        while (chatLog.length > 12) chatLog.shift();
+      }
     } else {
       answer.textContent = "خطأ: " + err.message;
     }
@@ -1079,6 +1135,8 @@ send.addEventListener("click", ask);
 stopBtn.addEventListener("click", () => controller && controller.abort());
 document.getElementById("clear").addEventListener("click", () => {
   log.innerHTML = "";
+  chatLog.length = 0;
+  document.getElementById("hint").textContent = "اتمسح. اسأل من جديد.";
 });
 q.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {

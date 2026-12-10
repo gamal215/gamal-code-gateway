@@ -54,7 +54,7 @@ async function main() {
   let res = await worker.fetch(new Request("https://gw.example.workers.dev/"), env);
   const html = await res.text();
   check("page 200", res.status === 200);
-  check("page has version 2", html.includes("2.0.0"));
+  check("page has version 2.1", html.includes("2.1.0"));
   check("page has base url", html.includes("https://gw.example.workers.dev/v1"));
   check("page has tabs", html.includes('data-tab="t0"') && html.includes("Claude Code"));
   check("page has copyright", html.includes("© جمال أيمن"));
@@ -138,6 +138,48 @@ async function main() {
     guarded
   );
   check("messages needs token", res.status === 401);
+
+  // which model answered: header + body
+  res = await post("/v1/chat/completions", { model: "auto", messages: [{ role: "user", content: "hi" }] });
+  const chatBody = await res.json();
+  check("model header on chat", !!res.headers.get("x-gateway-model"), res.headers.get("x-gateway-model"));
+  check("provider header on chat", res.headers.get("x-gateway-provider") === "workersai");
+  check("gateway block in body", chatBody.gateway && chatBody.gateway.provider === "workersai" && !!chatBody.gateway.model, JSON.stringify(chatBody.gateway));
+
+  // fallback to another workers ai model when the first one fails
+  const seen = [];
+  const broken = {
+    AI: {
+      async run(model, input) {
+        seen.push(model);
+        if (model === "@cf/openai/gpt-oss-120b") throw new Error("capacity temporarily unavailable");
+        return { response: "من موديل تاني", usage: { prompt_tokens: 1, completion_tokens: 2 } };
+      },
+    },
+  };
+  res = await worker.fetch(
+    new Request("https://gw.example.workers.dev/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "auto", messages: [{ role: "user", content: "hi" }] }),
+    }),
+    broken
+  );
+  const fb = await res.json();
+  check("falls back to next workers ai model", res.status === 200 && fb.choices[0].message.content === "من موديل تاني", JSON.stringify(seen));
+  check("fallback reports served model", res.headers.get("x-gateway-model") && res.headers.get("x-gateway-model") !== "@cf/openai/gpt-oss-120b", res.headers.get("x-gateway-model"));
+
+  // the inline page script must parse; one syntax error kills every control on the page
+  const pageRes = await worker.fetch(new Request("https://gw.example.workers.dev/"), env);
+  const pageHtml = await pageRes.text();
+  const scriptMatch = pageHtml.match(/<script>([\s\S]*)<\/script>/);
+  let parseError = null;
+  try {
+    new Function(scriptMatch[1]);
+  } catch (e) {
+    parseError = e.message;
+  }
+  check("page script parses", !parseError, parseError);
 
   console.log("\n" + pass + " passed, " + failed + " failed");
   if (failed) process.exit(1);

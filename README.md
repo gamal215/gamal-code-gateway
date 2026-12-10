@@ -19,7 +19,11 @@
 - `GET /` — صفحة عربية فيها شات تجريبي من المتصفح، وتبويبات نسخ-ولصق لكل محرر، وحالة المزوّدين.
 - `GET /health` — فحص سريع.
 
-الصفحة فيها شات شغّال جوّه المتصفح: بيكتب الرد حرف بحرف، بيعرض كود بألوان وزر نسخ، وفيه زرار وقف. جرّبه قبل ما تركّب أي حاجة — لو ردّ يبقى البوابة والمفاتيح تمام.
+الصفحة فيها شات شغّال جوّه المتصفح: بيكتب الرد حرف بحرف، بيعرض كود بألوان وزر نسخ، وفيه زرار وقف. الشات بيفضل فاكر المحادثة، فتقدر تسأل «اسمي إيه؟» بعد ما تقول اسمك وهو يجاوب. وتحت كل رد مكتوب الموديل اللي رد فعلاً والوقت اللي خده. جرّبه قبل ما تركّب أي حاجة — لو ردّ يبقى البوابة والمفاتيح تمام.
+
+### إزاي تعرف مين ردّ فعلاً
+
+كل رد بيرجع هيدرين: `x-gateway-model` (اسم الموديل اللي رد) و`x-gateway-provider` (المزوّد)، وفي الـ JSON فيه `gateway: { provider, model }`. ولو موديل وقع أو رجّع خطأ، البوابة بتجرّب موديل تاني على نفس المزوّد تلقائي قبل ما ترجع خطأ.
 
 أي اسم موديل بيبعته المحرر (زي `gpt-4o` أو `claude-3-5-sonnet`) البوابة بتحوّله تلقائي للموديل المجاني المتاح، فمش محتاج تظبّط أسماء.
 
@@ -146,6 +150,7 @@ npm test
 - خطة Workers المجانية: 100,000 طلب في اليوم، و10ms وقت معالج لكل طلب (الوقت اللي بتستناه الشبكة مش محسوب).
 - Workers AI: 10,000 Neurons في اليوم. لو خلصت، البوابة بترجع خطأ واضح لحد ما يتجدد بكرة.
 - بعض موديلات Workers AI مش بتدعم tool calling زي ما المحررات بتحب؛ Gemini هو الأفضل للشغل اللي محتاج أدوات.
+- البوابة بتجرّب لحد 3 موديلات من Workers AI لو الأول وقع، بس الحد اليومي (Neurons) واحد للحساب كله، فلو خلص مش هيفرق.
 - البوابة مش بتخزّن أي محادثة ولا أي مفتاح في الكود.
 
 ## الترخيص
@@ -159,7 +164,8 @@ MIT — شوف [LICENSE](LICENSE). © جمال أيمن.
 An OpenAI-compatible gateway on Cloudflare Workers that puts a free AI model inside any code editor — no Telegram account automation, no computer needed.
 
 - Providers: Workers AI (no key, free daily allocation), Google Gemini free tier, Groq, OpenRouter. Keys are Worker secrets, never in the repo.
-- Endpoints: `GET /v1/models`, `POST /v1/chat/completions` (streaming + tools), `POST /v1/messages` (Anthropic shape, for Claude Code), `POST /v1/embeddings` (bge-m3), `GET /` (Arabic page with a live chat, copy-paste setups per editor, provider status), `GET /health`.
+- Endpoints: `GET /v1/models`, `POST /v1/chat/completions` (streaming + tools), `POST /v1/messages` (Anthropic shape, for Claude Code), `POST /v1/embeddings` (bge-m3), `GET /` (Arabic page with a live multi-turn chat, copy-paste setups per editor, provider status), `GET /health`.
+- Every response says who answered: `x-gateway-model` / `x-gateway-provider` headers plus a `gateway` block in the JSON body. Failed models fall through to the next one automatically.
 - Tool calling is normalized to the OpenAI shape (`tool_calls`, `finish_reason: "tool_calls"`, streaming tool deltas) for every provider.
 - Unknown model names fall back to the best configured provider, and `429`/`5xx` falls through to the next one.
 - Deploy: dashboard paste, `wrangler deploy`, or GitHub Workers Builds.
