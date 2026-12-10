@@ -17,6 +17,7 @@
 - `POST /v1/messages` — نفس المحادثة بس بشكل Anthropic، عشان **Claude Code** وأي أداة بتكلم Anthropic تشتغل على البوابة من غير ما تعدّل حاجة.
 - `POST /v1/embeddings` — تمثيلات نصية من `@cf/baai/bge-m3` (1024 بُعد) مجانًا على Workers AI.
 - `GET /` — صفحة عربية فيها شات تجريبي من المتصفح، وتبويبات نسخ-ولصق لكل محرر، وحالة المزوّدين.
+- `GET /guide` — صفحة عربية بتشرح توصيل أي محرر بالبوابة في 4 خطوات، بمثال شغّال ورد حقيقي.
 - `GET /health` — فحص سريع.
 
 الصفحة فيها شات شغّال جوّه المتصفح: بيكتب الرد حرف بحرف، بيعرض كود بألوان وزر نسخ، وفيه زرار وقف. الشات بيفضل فاكر المحادثة، فتقدر تسأل «اسمي إيه؟» بعد ما تقول اسمك وهو يجاوب. وتحت كل رد مكتوب الموديل اللي رد فعلاً والوقت اللي خده. جرّبه قبل ما تركّب أي حاجة — لو ردّ يبقى البوابة والمفاتيح تمام.
@@ -164,7 +165,7 @@ MIT — شوف [LICENSE](LICENSE). © جمال أيمن.
 An OpenAI-compatible gateway on Cloudflare Workers that puts a free AI model inside any code editor — no Telegram account automation, no computer needed.
 
 - Providers: Workers AI (no key, free daily allocation), Google Gemini free tier, Groq, OpenRouter. Keys are Worker secrets, never in the repo.
-- Endpoints: `GET /v1/models`, `POST /v1/chat/completions` (streaming + tools), `POST /v1/messages` (Anthropic shape, for Claude Code), `POST /v1/embeddings` (bge-m3), `GET /` (Arabic page with a live multi-turn chat, copy-paste setups per editor, provider status), `GET /health`.
+- Endpoints: `GET /v1/models`, `POST /v1/chat/completions` (streaming + tools), `POST /v1/messages` (Anthropic shape, for Claude Code), `POST /v1/embeddings` (bge-m3), `GET /` (Arabic page with a live multi-turn chat, copy-paste setups per editor, provider status), `GET /guide` (Arabic 4-step setup guide with a worked example), `GET /health`.
 - Every response says who answered: `x-gateway-model` / `x-gateway-provider` headers plus a `gateway` block in the JSON body. Failed models fall through to the next one automatically.
 - Tool calling is normalized to the OpenAI shape (`tool_calls`, `finish_reason: "tool_calls"`, streaming tool deltas) for every provider.
 - Unknown model names fall back to the best configured provider, and `429`/`5xx` falls through to the next one.

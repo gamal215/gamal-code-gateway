@@ -17,7 +17,7 @@
  *   openrouter  env.OPENROUTER_API_KEY          OpenRouter free models
  */
 
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -838,6 +838,9 @@ button.primary{background:var(--acc);color:#0b0f14;border:0;border-radius:10px;p
 button.primary:disabled{opacity:.45;cursor:default}
 button.ghost{background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:10px;padding:11px 14px;cursor:pointer;font-family:inherit}
 .hint{color:var(--dim);font-size:12.5px;margin-top:10px}
+.toplink{margin:14px 0 0;font-size:13.5px}
+.toplink a{color:var(--acc);text-decoration:none;border-bottom:1px solid rgba(240,180,41,.35);padding-bottom:1px}
+.toplink a:hover{border-bottom-color:var(--acc)}
 p code,.hint code,li code{unicode-bidi:isolate;direction:ltr;white-space:nowrap;display:inline-block;max-width:100%}
 footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
 @media(max-width:520px){h1{font-size:22px}main{padding:20px 13px 60px}}
@@ -850,6 +853,7 @@ footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
 <div class="badge">اللغة: <b>OpenAI API</b></div>
 <div class="badge">المسار: <b>/v1</b></div>
 </div>
+<p class="toplink"><a href="/guide">دليل التركيب في 4 خطوات ←</a></p>
 </header>
 
 <div class="card">
@@ -1147,6 +1151,124 @@ q.addEventListener("keydown", (e) => {
 </script></body></html>`;
 }
 
+/* ----------------------------------------------------------------- guide */
+
+function guidePage(env, origin) {
+  const base = origin + "/v1";
+  const curl =
+    "curl " + base + "/chat/completions \\\n" +
+    '  -H "content-type: application/json" \\\n' +
+    "  -d '{\"model\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"رد بكلمة واحدة بس: تمام\"}]}'";
+
+
+  return `<!doctype html>
+<html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>دليل التركيب — بوابة الكود</title>
+<meta name="description" content="إزاي توصّل أي محرر كود ببوابة الكود في 4 خطوات">
+<style>
+:root{--bg:#0b0f14;--card:#131a23;--card2:#0f151d;--line:#222c38;--fg:#e6edf3;--dim:#8b98a5;--acc:#f0b429;--ok:#3fb950}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;line-height:1.85}
+main{max-width:820px;margin:0 auto;padding:34px 20px 70px}
+h1{font-size:26px;margin:0 0 6px}
+h1 span{color:var(--acc)}
+.sub{color:var(--dim);margin:0 0 26px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 22px 18px;margin:0 0 16px}
+.step{display:flex;gap:12px;align-items:flex-start;margin:0 0 6px}
+.num{flex:0 0 30px;height:30px;border-radius:50%;background:var(--acc);color:#0b0f14;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px}
+h2{font-size:17px;margin:2px 0 10px}
+p,li{font-size:14.5px}
+ul,ol{padding-inline-start:22px;margin:8px 0}
+a{color:var(--acc)}
+code{background:#0a0e13;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px;unicode-bidi:isolate;direction:ltr;display:inline;overflow-wrap:anywhere;vertical-align:bottom}
+pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:14px;overflow:auto;font-size:13px;margin:10px 0;direction:ltr;text-align:left}
+pre code{border:0;padding:0;background:none;display:block;white-space:pre}
+table{width:100%;border-collapse:collapse;margin:8px 0;font-size:14px;table-layout:fixed}
+td:first-child,th:first-child{width:34%}
+th,td{text-align:start;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600;font-size:12.5px}
+.tag{display:inline-block;background:rgba(63,185,80,.12);color:var(--ok);border:1px solid rgba(63,185,80,.35);border-radius:999px;padding:1px 10px;font-size:12px;margin-inline-start:6px}
+.note{color:var(--dim);font-size:13px;margin-top:8px}
+h3{font-size:15px;margin:16px 0 2px;color:var(--fg)}
+h3:first-of-type{margin-top:6px}
+.mini{font-size:14px;margin:2px 0 6px}
+.mini li{margin:2px 0}
+code.url{display:block;margin-top:4px;padding:6px 9px;word-break:break-all;white-space:normal;direction:ltr;text-align:left}
+footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
+.back{display:inline-block;margin-bottom:18px;color:var(--dim);text-decoration:none;font-size:13.5px}
+.back:hover{color:var(--fg)}
+</style></head><body><main>
+<a class="back" href="/">→ رجوع للبوابة</a>
+<h1>دليل التركيب <span>في 4 خطوات</span></h1>
+<p class="sub">توصّل أي محرر كود بالبوابة. مش محتاج تسطّب حاجة على جهازك غير المحرر نفسه.</p>
+
+<div class="card">
+<div class="step"><div class="num">1</div><h2>اتأكد إن البوابة شغالة</h2></div>
+<p>افتح <a href="/">الصفحة الرئيسية</a> واسأل الشات أي حاجة. لو ردّ، البوابة والمزوّد تمام ومعاك موديل مجاني شغّال. لو ماردّش، متكملش الخطوات دي وروح لآخر الصفحة.</p>
+</div>
+
+<div class="card">
+<div class="step"><div class="num">2</div><h2>خد القيمتين دول</h2></div>
+<table>
+<tr><th>الخانة</th><th>القيمة</th></tr>
+<tr><td colspan="2"><b>Base URL</b><br><code class="url">${esc(base)}</code></td></tr>
+<tr><td><b>API Key</b></td><td>أي كلمة، مثلاً <code>gamal</code> — البوابة مش بتدقق عليها</td></tr>
+<tr><td><b>Model</b></td><td><code>auto</code> — أو اسم موديل معيّن لو عايز</td></tr>
+</table>
+<p class="note">لو صاحب البوابة فعّل <code>GATEWAY_TOKEN</code>، حط قيمته في خانة الـ API Key بدل أي كلمة.</p>
+</div>
+
+<div class="card">
+<div class="step"><div class="num">3</div><h2>حطهم في محررك</h2></div>
+<h3>OpenCode (من الطرفية)</h3>
+<pre><code>export OPENAI_BASE_URL="${esc(base)}"
+export OPENAI_API_KEY="gamal"
+opencode --model openai/auto</code></pre>
+
+<h3>Cline / Continue / Roo (إضافات VS Code)</h3>
+<ul class="mini"><li><code>Provider: OpenAI Compatible</code></li><li>Base URL و API Key زي خطوة 2</li><li><code>Model: auto</code></li></ul>
+
+<h3>Claude Code</h3>
+<pre><code>export ANTHROPIC_BASE_URL="${esc(origin)}"
+export ANTHROPIC_AUTH_TOKEN="gamal"
+claude</code></pre>
+
+<h3>أي أداة بتتكلم OpenAI</h3>
+<p class="mini">حط الـ Base URL والـ API Key من خطوة 2، والموديل <code>auto</code>. خلاص.</p>
+
+<p class="note">نفس الأوامر موجودة كمان في تبويبات <a href="/">الصفحة الرئيسية</a> بأزرار نسخ.</p>
+</div>
+
+<div class="card">
+<div class="step"><div class="num">4</div><h2>جرّب أول طلب</h2></div>
+<p>الصق ده في الطرفية. لو رجع كلام، يبقى كل حاجة متوصّلة صح:</p>
+<pre><code>${esc(curl)}</code></pre>
+<p>وده رد حقيقي من البوابة على نفس الأمر بالظبط <span class="tag">اتجرّب فعلًا</span></p>
+<pre><code>{
+  "model": "auto",
+  "choices": [
+    { "message": { "role": "assistant", "content": "تمام" }, "finish_reason": "stop" }
+  ],
+  "usage": { "prompt_tokens": 74, "completion_tokens": 64, "total_tokens": 138 }
+}</code></pre>
+<p class="note">الهيدر <code>x-gateway-model</code> في الرد بيقولك الموديل اللي رد فعلاً.</p>
+</div>
+
+<div class="card">
+<h2>لو حصلت مشكلة</h2>
+<ul>
+<li><b>401:</b> البوابة متقفلة بـ <code>GATEWAY_TOKEN</code>، وحط قيمته في خانة الـ API Key.</li>
+<li><b>429 أو 503:</b> الحد المجاني خلص أو المزوّد مشغول. استنى شوية أو جرّب موديل تاني.</li>
+<li><b>المحرر بيقول الموديل مش موجود:</b> اكتب <code>auto</code> في خانة الموديل، البوابة بتحوّل أي اسم موديل للمتاح.</li>
+<li><b>الصفحة نفسها مفتوحة:</b> شوف <a href="/health">/health</a> — لو <code>ok: true</code> يبقى المشكلة في إعدادات المحرر مش في البوابة.</li>
+</ul>
+</div>
+
+<footer>© جمال أيمن — MIT · نسخة ${VERSION}</footer>
+</main></body></html>`;
+}
+
 /* ---------------------------------------------------------------- fetch */
 
 export default {
@@ -1158,6 +1280,12 @@ export default {
 
     if (path === "/" && req.method === "GET") {
       return new Response(page(env, url.origin), {
+        headers: headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }),
+      });
+    }
+
+    if (path === "/guide" || path === "/دليل") {
+      return new Response(guidePage(env, url.origin), {
         headers: headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }),
       });
     }

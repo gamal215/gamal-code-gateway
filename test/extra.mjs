@@ -54,7 +54,7 @@ async function main() {
   let res = await worker.fetch(new Request("https://gw.example.workers.dev/"), env);
   const html = await res.text();
   check("page 200", res.status === 200);
-  check("page has version 2.1", html.includes("2.1.0"));
+  check("page has version", /نسخة 2\.[0-9]+\.[0-9]+/.test(html));
   check("page has base url", html.includes("https://gw.example.workers.dev/v1"));
   check("page has tabs", html.includes('data-tab="t0"') && html.includes("Claude Code"));
   check("page has copyright", html.includes("© جمال أيمن"));
@@ -168,6 +168,16 @@ async function main() {
   const fb = await res.json();
   check("falls back to next workers ai model", res.status === 200 && fb.choices[0].message.content === "من موديل تاني", JSON.stringify(seen));
   check("fallback reports served model", res.headers.get("x-gateway-model") && res.headers.get("x-gateway-model") !== "@cf/openai/gpt-oss-120b", res.headers.get("x-gateway-model"));
+
+  // the Arabic setup guide
+  res = await worker.fetch(new Request("https://gw.example.workers.dev/guide"), env);
+  const guideHtml = await res.text();
+  check("guide page 200 html", res.status === 200 && (res.headers.get("content-type") || "").includes("text/html"));
+  check("guide has four steps", guideHtml.includes("4 خطوات") && (guideHtml.match(/class="num"/g) || []).length === 4);
+  check("guide shows the base url", guideHtml.includes("https://gw.example.workers.dev/v1"));
+  check("guide has a worked example", guideHtml.includes("اتجرّب فعلًا") && guideHtml.includes("finish_reason"));
+  const homeHtml = await (await worker.fetch(new Request("https://gw.example.workers.dev/"), env)).text();
+  check("main page links the guide", homeHtml.includes('href="/guide"'));
 
   // the inline page script must parse; one syntax error kills every control on the page
   const pageRes = await worker.fetch(new Request("https://gw.example.workers.dev/"), env);
