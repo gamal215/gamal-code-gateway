@@ -17,7 +17,7 @@
  *   openrouter  env.OPENROUTER_API_KEY          OpenRouter free models
  */
 
-const VERSION = "2.6.0";
+const VERSION = "2.7.0";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -759,15 +759,18 @@ function page(env, origin) {
     .join("");
 
   const base = origin + "/v1";
+  const locked = !!env.GATEWAY_TOKEN;
+  const keySample = locked ? "حط-المفتاح-هنا" : "gamal";
+  const keyShort = locked ? "المفتاح بتاع البوابة" : "أي كلمة، مثلاً gamal";
   const openCode =
     "curl -fsSL https://opencode.ai/install | bash\n" +
     'export OPENAI_BASE_URL="' +
     base +
     '"\n' +
-    'export OPENAI_API_KEY="gamal"\n' +
+    'export OPENAI_API_KEY="' + keySample + '"\n' +
     "opencode --model openai/auto";
   const cline =
-    "Provider : OpenAI Compatible\nBase URL : " + base + "\nAPI Key  : gamal\nModel    : auto";
+    "Provider : OpenAI Compatible\nBase URL : " + base + "\nAPI Key  : " + keyShort + "\nModel    : auto";
   const curl =
     'curl ' +
     base +
@@ -778,13 +781,13 @@ function page(env, origin) {
     "from openai import OpenAI\n\n" +
     "client = OpenAI(base_url=\"" +
     base +
-    '\", api_key="gamal")\n\n' +
+    '\", api_key="' + keySample + '")\n\n' +
     'r = client.chat.completions.create(model="auto", messages=[\n' +
     '    {"role": "user", "content": "اشرح لي recursion في سطرين"}\n' +
     "])\n" +
     "print(r.choices[0].message.content)";
   const claudeCode =
-    'export ANTHROPIC_BASE_URL="' + origin + '"\n' + 'export ANTHROPIC_AUTH_TOKEN="gamal"\n' + "claude";
+    'export ANTHROPIC_BASE_URL="' + origin + '"\n' + 'export ANTHROPIC_AUTH_TOKEN="' + keySample + '"\n' + "claude";
 
   const tabs = [
     ["OpenCode", openCode],
@@ -895,7 +898,7 @@ footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
 </style></head><body><main>
 <header>
 <h1>بوابة <span>الكود</span></h1>
-<p class="sub">موديل ذكاء اصطناعي مجاني جوّه أي محرر كود — من غير مفتاح، من غير كمبيوتر. نسخة ${VERSION}</p>
+<p class="sub">موديل ذكاء اصطناعي مجاني جوّه أي محرر كود — من غير أي مفتاح مدفوع، ومن غير كمبيوتر. نسخة ${VERSION}</p>
 <div class="badges">
 <div class="badge">المزوّدون الشغّالون: <b>${have.length ? have.join(" + ") : "لا شيء"}</b></div>
 <div class="badge">اللغة: <b>OpenAI API</b></div>
@@ -921,7 +924,7 @@ footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
 </div>
 <div class="keyrow">
 <label for="key">مفتاح البوابة</label>
-<input id="key" type="password" autocomplete="off" placeholder="سيبه فاضي لو البوابة مفتوحة" aria-label="مفتاح البوابة">
+<input id="key" type="password" autocomplete="off" placeholder="${locked ? "الصق المفتاح بتاع البوابة هنا" : "سيبه فاضي لو البوابة مفتوحة"}" aria-label="مفتاح البوابة">
 </div>
 <div class="hint" id="hint">بيستخدم الموديل اللي في القائمة. لو الطلب طويل، الرد ممكن ياخد ثواني. المحادثة بتتحفظ في المتصفح ده بس.</div>
 </div>
@@ -930,7 +933,7 @@ footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
 <h2>ركّبه في محررك <small>انسخ والصق</small></h2>
 <div class="tabs">${tabButtons}</div>
 ${tabPanes}
-<div class="hint">Base URL دايمًا: <code>${esc(base)}</code> — و API Key أي كلمة (أو قيمة <code>GATEWAY_TOKEN</code> لو مفعّلة).</div>
+<div class="hint">Base URL دايمًا: <code>${esc(base)}</code> — و API Key: ${locked ? "المفتاح بتاع البوابة (من غير مسافات زيادة)" : "أي كلمة"}.</div>
 </div>
 
 <div class="card">
@@ -1275,9 +1278,12 @@ restoreChat();
 
 function guidePage(env, origin) {
   const base = origin + "/v1";
+  const locked = !!env.GATEWAY_TOKEN;
+  const keySample = locked ? "حط-المفتاح-هنا" : "gamal";
   const curl =
     "curl " + base + "/chat/completions \\\n" +
     '  -H "content-type: application/json" \\\n' +
+    (locked ? '  -H "authorization: Bearer ' + keySample + '" \\\n' : "") +
     "  -d '{\"model\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"رد بكلمة واحدة بس: تمام\"}]}'";
 
 
@@ -1333,17 +1339,17 @@ footer{color:var(--dim);font-size:12.5px;text-align:center;margin-top:26px}
 <table>
 <tr><th>الخانة</th><th>القيمة</th></tr>
 <tr><td colspan="2"><b>Base URL</b><br><code class="url">${esc(base)}</code></td></tr>
-<tr><td><b>API Key</b></td><td>أي كلمة، مثلاً <code>gamal</code> — البوابة مش بتدقق عليها</td></tr>
+<tr><td><b>API Key</b></td><td>${locked ? "المفتاح بتاع البوابة — من غير مسافات زيادة" : "أي كلمة، مثلاً <code>gamal</code> — البوابة مش بتدقق عليها"}</td></tr>
 <tr><td><b>Model</b></td><td><code>auto</code> — أو اسم موديل معيّن لو عايز</td></tr>
 </table>
-<p class="note">لو صاحب البوابة فعّل <code>GATEWAY_TOKEN</code>، حط قيمته في خانة الـ API Key بدل أي كلمة.</p>
+<p class="note">${locked ? "البوابة مقفولة بمفتاح واحد. من غيره كل طلب بيرجع 401، فحطه في خانة الـ API Key في المحرر بالظبط زي ما هو." : "لو صاحب البوابة فعّل <code>GATEWAY_TOKEN</code>، حط قيمته في خانة الـ API Key بدل أي كلمة."}</p>
 </div>
 
 <div class="card">
 <div class="step"><div class="num">3</div><h2>حطهم في محررك</h2></div>
 <h3>OpenCode (من الطرفية)</h3>
 <pre><code>export OPENAI_BASE_URL="${esc(base)}"
-export OPENAI_API_KEY="gamal"
+export OPENAI_API_KEY="${esc(keySample)}"
 opencode --model openai/auto</code></pre>
 
 <h3>Cline / Continue / Roo (إضافات VS Code)</h3>
@@ -1351,7 +1357,7 @@ opencode --model openai/auto</code></pre>
 
 <h3>Claude Code</h3>
 <pre><code>export ANTHROPIC_BASE_URL="${esc(origin)}"
-export ANTHROPIC_AUTH_TOKEN="gamal"
+export ANTHROPIC_AUTH_TOKEN="${esc(keySample)}"
 claude</code></pre>
 
 <h3>أي أداة بتتكلم OpenAI</h3>

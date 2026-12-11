@@ -133,6 +133,18 @@ async function main() {
   res = await worker.fetch(new Request("https://gw.example.workers.dev/v1/models", { headers: { "x-api-key": "s3cret" } }), guarded);
   check("x-api-key works", res.status === 200);
 
+  // 5b. the page and guide tell the truth about the lock, without leaking the token
+  let pageRes = await worker.fetch(new Request("https://gw.example.workers.dev/"), guarded);
+  const pageHtml = await pageRes.text();
+  check("locked page asks for the gateway key", pageHtml.includes("المفتاح بتاع البوابة"), "");
+  check("locked page drops the any-word key", !pageHtml.includes('api_key="gamal"'), "");
+  check("locked page never prints the token", !pageHtml.includes("s3cret"), "");
+  check("page still public when locked", pageRes.status === 200);
+  const guideRes = await worker.fetch(new Request("https://gw.example.workers.dev/guide"), guarded);
+  const guideHtml = await guideRes.text();
+  check("locked guide shows the auth header", guideHtml.includes("authorization: Bearer"), "");
+  check("locked guide never prints the token", !guideHtml.includes("s3cret"), "");
+
   // 6. bad input
   res = await post({ messages: [] });
   check("empty messages -> 400", res.status === 400);

@@ -75,7 +75,7 @@ npx wrangler deploy
 | `GEMINI_API_KEY` | Secret | مفتاح من [Google AI Studio](https://aistudio.google.com/apikey) |
 | `GROQ_API_KEY` | Secret | مفتاح من [console.groq.com](https://console.groq.com/keys) |
 | `OPENROUTER_API_KEY` | Secret | مفتاح من [openrouter.ai](https://openrouter.ai/keys) |
-| `GATEWAY_TOKEN` | Secret | كلمة تختارها انت. لو موجودة، أي طلب لازم يبعتها في `Authorization: Bearer` |
+| `GATEWAY_TOKEN` | Secret | كلمة تختارها انت (دلوقتي مفعّلة). أي طلب لازم يبعتها في `Authorization: Bearer` أو `x-api-key` |
 | `DEFAULT_MODEL` | Text | اختياري، زي `gemini-3.8-flash` |
 
 بعد إضافة أي مفتاح، أعد النشر (أو بس احفظ، الـ secrets بتشتغل فورًا).
@@ -86,7 +86,7 @@ npx wrangler deploy
 
 ```
 Base URL : https://gamal-code-gateway.becky-assistant.workers.dev/v1
-API Key  : أي كلمة (أو قيمة GATEWAY_TOKEN لو مفعّلة)
+API Key  : المفتاح بتاع البوابة (GATEWAY_TOKEN)
 Model    : auto   (أو gemini-3.8-flash، أو @cf/openai/gpt-oss-120b)
 ```
 
@@ -143,7 +143,7 @@ curl https://gamal-code-gateway.becky-assistant.workers.dev/v1/chat/completions 
 - **المحادثة بتتحفظ في متصفحك انت بس** (في `localStorage` بتاع نفس الموقع). مش بتتحفظ على السيرفر، ومش بتتنقل بين الأجهزة ولا بين متصفحات مختلفة، وبتتمسح لو مسحت بيانات الموقع أو استخدمت تصفح خاص.
 - **كل دور بيتبعت للمزوّد ومعاه آخر 12 رسالة**، يعني السياق بيتبعت لـ Workers AI (أو أي مزوّد مفعّل) مع كل طلب، مش الرسالة الأخيرة بس.
 - **مفيش حسابات ولا تسجيل دخول** على الصفحة، فمفيش sign-out. مفتاح `GATEWAY_TOKEN` (لو فعّلته) بيتحفظ برضه في متصفحك في نفس التخزين.
-- **البوابة مفتوحة لأي حد يعرف الرابط** لحد ما تفعّل `GATEWAY_TOKEN`. المفتاح بيتكتب في خانة الـ API Key في المحرر، وفي خانة "مفتاح البوابة" في الصفحة.
+- **البوابة مقفولة بمفتاح** `GATEWAY_TOKEN` (سر في إعدادات الـ Worker). المفتاح بيتكتب في خانة الـ API Key في المحرر، وفي خانة "مفتاح البوابة" في الصفحة. الصفحة نفسها و`/health` مفتوحين للقراءة.
 
 ## الاختبارات
 
