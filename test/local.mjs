@@ -27,6 +27,16 @@ const env = {
   AI: {
     async run(model, input) {
       aiCalls.push({ model, input });
+      if (input.stream && input.tools) {
+        // Workers AI sends the tool call in fragments: id and name first, then
+        // one slice of the JSON arguments per chunk.
+        return streamOf([
+          'data: {"tool_calls":[{"id":"chatcmpl-tool-abc","type":"function","function":{"name":"get_weather","arguments":""}}]}\n\n',
+          'data: {"tool_calls":[{"function":{"arguments":"{\\"ci"}}]}\n\n',
+          'data: {"tool_calls":[{"function":{"arguments":"ty\\":\\"Cairo\\"}"}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
       if (input.stream) {
         return streamOf([
           'data: {"response":"أهلاً "}\n\n',
@@ -73,6 +83,35 @@ async function main() {
   check("stream has chunks", text.includes('"delta"') && text.includes("أهلاً"), text.slice(0, 120));
   check("stream ends with DONE", text.trim().endsWith("data: [DONE]"));
   check("stream finish_reason stop", text.includes('"finish_reason":"stop"'));
+
+  // 3b. streamed tool call: one call per index, arguments stitched back together
+  res = await post({
+    model: "auto",
+    stream: true,
+    messages: [{ role: "user", content: "الجو في القاهرة؟" }],
+    tools: [{ type: "function", function: { name: "get_weather", parameters: { type: "object" } } }],
+  });
+  const toolText = await res.text();
+  const toolChunks = toolText
+    .split("\n")
+    .filter((l) => l.startsWith("data: {") && l.includes(`"delta":{"tool_calls"`))
+    .map((l) => JSON.parse(l.slice(6)));
+  const indexes = new Set();
+  let args = "";
+  let ids = 0;
+  let names = 0;
+  for (const c of toolChunks) {
+    for (const tc of c.choices[0].delta.tool_calls) {
+      indexes.add(tc.index);
+      if (tc.id) ids += 1;
+      if (tc.function && tc.function.name) names += 1;
+      if (tc.function && tc.function.arguments) args += tc.function.arguments;
+    }
+  }
+  check("streamed tool call stays on one index", indexes.size === 1 && indexes.has(0), [...indexes].join(","));
+  check("streamed tool call has one id and one name", ids === 1 && names === 1, ids + "/" + names);
+  check("streamed tool arguments reassemble", args === '{"city":"Cairo"}', args);
+  check("streamed tool finish_reason", toolText.includes('"finish_reason":"tool_calls"'));
 
   // 4. multimodal content flattened for workers ai
   aiCalls.length = 0;

@@ -17,7 +17,7 @@
  *   openrouter  env.OPENROUTER_API_KEY          OpenRouter free models
  */
 
-const VERSION = "2.5.0";
+const VERSION = "2.6.0";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -209,11 +209,67 @@ function normalizeToolCalls(calls) {
   return out.length ? out : null;
 }
 
+/**
+ * Workers AI streams a tool call as fragments: the first fragment carries the
+ * id and name, the rest carry only a slice of the JSON arguments. OpenAI's
+ * format wants one tool call per index, with the id and name on the first
+ * chunk and only the argument slice after that. Merge the fragments back into
+ * one call per index so editors see a single, parseable tool call.
+ */
+function mergeToolFragments(rawCalls, state) {
+  const out = [];
+  for (const raw of rawCalls) {
+    if (!raw || typeof raw !== "object") continue;
+    const fn = raw.function && typeof raw.function === "object" ? raw.function : raw;
+    const name = typeof fn.name === "string" ? fn.name : "";
+    let args = fn.arguments;
+    if (args && typeof args === "object") args = JSON.stringify(args);
+    if (typeof args !== "string") args = "";
+    const id = typeof raw.id === "string" ? raw.id : "";
+
+    let index;
+    if (typeof raw.index === "number") {
+      index = raw.index;
+      if (!state.open.has(index)) {
+        index = state.next++;
+        state.open.set(index, { id: id || "call_" + Math.random().toString(36).slice(2, 10), name });
+      }
+    } else if (id || name) {
+      index = -1;
+      for (const [i, info] of state.open) {
+        if ((id && info.id === id) || (name && info.name === name)) {
+          index = i;
+          break;
+        }
+      }
+      if (index < 0) {
+        index = state.next++;
+        state.open.set(index, { id: id || "call_" + Math.random().toString(36).slice(2, 10), name });
+      }
+    } else if (state.last >= 0) {
+      index = state.last;
+    } else {
+      index = state.next++;
+      state.open.set(index, { id: "call_" + Math.random().toString(36).slice(2, 10), name });
+    }
+    state.last = index;
+
+    const info = state.open.get(index);
+    if (name && !info.name) info.name = name;
+    if (!info.started) {
+      info.started = true;
+      out.push({ index, id: info.id, type: "function", function: { name: info.name, arguments: "" } });
+    }
+    if (args) out.push({ index, function: { arguments: args } });
+  }
+  return out;
+}
+
 function convertWorkersAiStream(stream, model, id, created) {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   let buffer = "";
-  let toolIndex = -1;
+  const tools = { next: 0, last: -1, open: new Map() };
 
   const chunk = (delta, finish) =>
     "data: " +
@@ -249,24 +305,10 @@ function convertWorkersAiStream(stream, model, id, created) {
               continue;
             }
             const choice = obj.choices && obj.choices[0];
-            const calls = normalizeToolCalls(obj.tool_calls || (choice && choice.delta && choice.delta.tool_calls));
-            if (calls) {
-              for (const call of calls) {
-                toolIndex += 1;
-                controller.enqueue(
-                  encoder.encode(
-                    chunk({
-                      tool_calls: [
-                        {
-                          index: toolIndex,
-                          id: call.id,
-                          type: "function",
-                          function: { name: call.function.name, arguments: call.function.arguments },
-                        },
-                      ],
-                    })
-                  )
-                );
+            const rawCalls = obj.tool_calls || (choice && choice.delta && choice.delta.tool_calls);
+            if (Array.isArray(rawCalls) && rawCalls.length) {
+              for (const delta of mergeToolFragments(rawCalls, tools)) {
+                controller.enqueue(encoder.encode(chunk({ tool_calls: [delta] })));
               }
             }
             let piece = "";
@@ -279,7 +321,7 @@ function convertWorkersAiStream(stream, model, id, created) {
             }
           }
         }
-        controller.enqueue(encoder.encode(chunk({}, toolIndex >= 0 ? "tool_calls" : "stop")));
+        controller.enqueue(encoder.encode(chunk({}, tools.next > 0 ? "tool_calls" : "stop")));
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
       } catch (err) {
         controller.enqueue(
@@ -1328,9 +1370,34 @@ claude</code></pre>
   "choices": [
     { "message": { "role": "assistant", "content": "تمام" }, "finish_reason": "stop" }
   ],
-  "usage": { "prompt_tokens": 74, "completion_tokens": 64, "total_tokens": 138 }
+  "usage": { "prompt_tokens": 74, "completion_tokens": 63, "total_tokens": 137 },
+  "gateway": { "provider": "workersai", "model": "@cf/openai/gpt-oss-120b" }
 }</code></pre>
 <p class="note">الهيدر <code>x-gateway-model</code> في الرد بيقولك الموديل اللي رد فعلاً.</p>
+</div>
+
+<div class="card">
+<h2>إيه المجاني، وإيه حدوده، وإيه اللي لسه مش متأكد منه</h2>
+<h3>مجاني بالكامل</h3>
+<ul class="mini">
+<li>Cloudflare Workers على الخطة المجانية: <b>100,000 طلب</b> في اليوم، و10ms وقت معالج للطلب (الوقت اللي بتستنى فيه الشبكة مش محسوب).</li>
+<li>Workers AI: <b>10,000 Neurons</b> في اليوم، بتترجع 00:00 UTC — تقريبًا 300 ألف توكن سؤال أو 145 ألف توكن رد على <code>gpt-oss-120b</code>.</li>
+<li>مفيش كارت، مفيش اشتراك، مفيش تسجيل دخول.</li>
+</ul>
+<h3>حدود لازم تعرفها</h3>
+<ul class="mini">
+<li>الحد اليومي واحد للحساب كله، مش لكل محرر: لو خلص، خلص للكل.</li>
+<li>الموديل المجاني أضعف من المدفوع في المهام الطويلة، وممكن يبطّأ وقت الزحمة.</li>
+<li>لو الحصة خلصت، البوابة بترجع خطأ واضح، وترجع تشتغل بعد نص الليل UTC.</li>
+<li>البوابة مفتوحة لأي حد يعرف الرابط — مفيش مفتاح مفعّل دلوقتي.</li>
+</ul>
+<h3>لسه مش متأكد منه</h3>
+<ul class="mini">
+<li>المحرر نفسه (Cline / Continue / OpenCode / Claude Code) مش مجرّب من جهاز. اللي اتجرّب على النسخة الحية هو نفس الطلبات اللي المحررات بتبعتها (بث، أدوات، صيغة Anthropic) من الطرفية وبمكتبة <code>openai</code> الرسمية.</li>
+<li>استدعاء الأدوات بيرجع <code>tool_calls</code> صح في الطلب العادي وفي البث، بس الموديل المجاني مش دقيق في اختيار الأداة زي المدفوع.</li>
+<li>Gemini و Groq و OpenRouter مدعومين في الكود، بس مفيش مفتاح متحط على النسخة الحية، فمجرّبينش خالص.</li>
+<li>السلوك عند الوصول لحد النيورونز اليومي نفسه مش متشوف.</li>
+</ul>
 </div>
 
 <div class="card">

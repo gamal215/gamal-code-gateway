@@ -151,7 +151,7 @@ curl https://gamal-code-gateway.becky-assistant.workers.dev/v1/chat/completions 
 npm test
 ```
 
-اختبارات محلية من غير شبكة: التوجيه، البث، المصادقة، الأخطاء، استدعاء الأدوات، `/v1/messages` (كامل وبث)، `/v1/embeddings`، وصفحة الـ HTML. `npm test` بيشغّل الملفين: 26 + 25 اختبار.
+اختبارات محلية من غير شبكة: التوجيه، البث، المصادقة، الأخطاء، استدعاء الأدوات، `/v1/messages` (كامل وبث)، `/v1/embeddings`، وصفحة الـ HTML. `npm test` بيشغّل الملفين: 30 + 39 اختبار.
 
 ## الحدود الحقيقية
 
