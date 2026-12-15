@@ -2,7 +2,7 @@
 
 بوابة مفتوحة المصدر تشغّل **موديل ذكاء اصطناعي مجاني داخل أي محرر كود**، من غير حساب تليجرام ولا تشغيل على كمبيوتر. البوابة شغّالة على Cloudflare Workers (الخطة المجانية) وبتتكلم لغة OpenAI، فأي محرر أو أداة بتقبل `OpenAI API` تقدر تستخدمها.
 
-**© جمال أيمن — MIT**
+**© جمال أيمن — جميع الحقوق محفوظة**
 
 ---
 
@@ -163,7 +163,7 @@ npm test
 
 ## الترخيص
 
-MIT — شوف [LICENSE](LICENSE). © جمال أيمن.
+جميع الحقوق محفوظة — شوف [LICENSE](LICENSE). © جمال أيمن ٢٠٢٦.
 
 ---
 
@@ -178,4 +178,4 @@ An OpenAI-compatible gateway on Cloudflare Workers that puts a free AI model ins
 - Unknown model names fall back to the best configured provider, and `429`/`5xx` falls through to the next one.
 - Deploy: dashboard paste, `wrangler deploy`, or GitHub Workers Builds.
 
-MIT © Gamal Ayman.
+All rights reserved © Gamal Ayman 2026.
